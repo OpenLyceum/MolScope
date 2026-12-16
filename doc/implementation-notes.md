@@ -3,16 +3,31 @@
 ## Layers
 
 ```
-src/common/model/   pure data + algorithms (parsers, bonding, selection, scripts, geometry)
-  ViewerModel.ts    the only reactive (axon) class; implements ScriptTarget
-src/common/view/    renderer, viewer node, panels, console, shared screen view
-src/<screen>/       thin subclasses choosing a library and menus
+src/
+  main.ts, brand.ts, splash.ts, assert.ts, init.ts
+  MolScopeColors.ts, MolScopeConstants.ts, MolScopeNamespace.ts
+  i18n/StringManager.ts, strings_{en,es,fr}.json
+  preferences/
+    MolScopePreferencesModel.ts, MolScopePreferencesNode.ts
+    molScopeQueryParameters.ts   (?perspective= boolean, default true)
+  common/
+    model/          pure data + algorithms (parsers, bonding, selection, scripts, geometry)
+      ViewerModel.ts             the only reactive (axon) class; implements ScriptTarget
+    view/           renderer, viewer node, panels, console, shared screen view
+  molecules/        MoleculesScreen, model/, view/ (39 small molecules in 5 collections)
+  biomolecules/     BiomoleculesScreen, model/, view/ (8 PDB structures)
+  crystals/         CrystalsScreen, model/, view/ (12 COD crystals)
 ```
 
 `ViewerModel` is the single entry point for every user action. The control panel, the mouse
 modes, the keyboard cursor and `ScriptEngine` all call its methods, so there is one code path per
-operation. `ScriptEngine` never formats text: it returns `ScriptMessage { key, args, isError }`
-and `formatters.formatScriptMessage` localises it.
+operation. `ScriptEngine` never formats text: `ScriptMessage` is a discriminated union tying each
+`ScriptMessageKey` to its typed `args` object (`{ key, args, isError }`), and
+`formatters.formatScriptMessage` localises it without untyped casts. Likewise, viewer option labels
+(styles, colour schemes, groups, library names in `ViewerControlPanel.ts` and
+`createCurrentDetailsProperty.ts`), picking-mode strings (`StructureInfoPanel.ts`), and canvas
+`OverlayColors` (`MoleculeViewerNode.ts`) are statically typed against `StringManager` and
+`MolScopeColors`.
 
 ## Rendering
 
@@ -96,3 +111,24 @@ hidden old cursor cannot be picked.
 
 Panels dispose their own content after `super.dispose()` with `disposeSubtree` — see the leak
 gotcha in `AGENTS.md`. Screen views live for the whole sim and are not disposed.
+
+## Testing
+
+Requires Node >= 26 (`engines.node` / `devEngines.runtime`); TypeScript tooling scripts run
+natively with `node`.
+
+- `npm test` (Vitest):
+  - `tests/common/parsers.test.ts`, `tests/common/selection.test.ts`,
+    `tests/common/geometry.test.ts`, `tests/common/script-engine.test.ts`,
+    `tests/common/review-regressions.test.ts`
+  - `tests/memory-leak.test.ts` — `describeDisposalLeaks` over `MoleculeViewerNode`,
+    `StructureInfoPanel`, `ScriptConsoleNode`, `ViewerControlPanel`, and `CrystalControlPanel`
+- `npm run test:browser` — runs `tests/browser/review-regressions.spec.ts` in Chromium
+- `npm run test:soak` — headless (`tests/soak/headless.soak.ts` via `npm run test:soak:headless`)
+  and browser Reset-All (`tests/soak/browser.spec.ts` via `npm run test:soak:browser`) memory soaks
+- `npm run test:fuzz` (`test:fuzz:quick`, `test:fuzz:long`) — Playwright fuzz smoke
+  (`tests/fuzz/fuzz.spec.ts`)
+- `npm run test:architecture` — Node test runner specs (`tests/architecture.node-test.ts`,
+  `tests/biome-plugins.node-test.ts`)
+
+CI gate: `npm run lint && npm run check && npm run check:architecture && npm run check:unused && npm run build && npm test`.
