@@ -20,6 +20,7 @@ import { MOLECULE_VIEWER_NODE_SETTINGS } from "../../MolScopeConstants.js";
 import { DerivedProperty, Multilink, PatternStringProperty, type TReadOnlyProperty } from "scenerystack/axon";
 import type { Bounds2 } from "scenerystack/dot";
 import { Vector2 } from "scenerystack/dot";
+import { StringUtils } from "scenerystack/phetcommon";
 import {
   CanvasNode,
   KeyboardListener,
@@ -148,6 +149,7 @@ export class MoleculeViewerNode extends Node {
   private readonly repaintMultilink: { dispose(): void };
   private readonly tooltipLink: () => void;
   private readonly structureLink: () => void;
+  private readonly measurementsLink: (next: readonly Measurement[], prev: readonly Measurement[] | null) => void;
   private readonly colorListener: () => void;
   private readonly currentAtomDescriptionProperty: TReadOnlyProperty<string> & { dispose(): void };
   private readonly currentAtomStringProperty: PatternStringProperty<{ description: TReadOnlyProperty<string> }>;
@@ -224,6 +226,17 @@ export class MoleculeViewerNode extends Node {
     this.tooltipLink = () => this.updateTooltip();
     model.hoveredAtomProperty.lazyLink(this.tooltipLink);
     model.rotationProperty.lazyLink(this.tooltipLink);
+
+    this.measurementsLink = (next, prev) => {
+      if (prev && next.length > prev.length) {
+        const added = next[next.length - 1];
+        if (added) {
+          const value = formatMeasurement(added.atoms.length, model.measurementValue(added));
+          this.addAccessibleResponse(StringUtils.fillIn(a11y.measurementAddedStringProperty.value, { value }));
+        }
+      }
+    };
+    model.measurementsProperty.lazyLink(this.measurementsLink);
 
     this.currentAtomDescriptionProperty = new DerivedProperty(
       [model.hoveredAtomProperty, model.structureProperty],
@@ -464,6 +477,7 @@ export class MoleculeViewerNode extends Node {
     this.repaintMultilink.dispose();
     MolScopeColors.labelColorProperty.unlink(this.colorListener);
     this.model.structureProperty.unlink(this.structureLink);
+    this.model.measurementsProperty.unlink(this.measurementsLink);
     this.model.hoveredAtomProperty.unlink(this.tooltipLink);
     this.model.rotationProperty.unlink(this.tooltipLink);
     this.currentAtomStringProperty.dispose();

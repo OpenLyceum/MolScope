@@ -81,8 +81,9 @@ export class ScriptConsoleNode extends MolScopePanel {
       }
     };
     input.addEventListener("input", () => setValue(input.value));
+    // Raw DOM keydown on the native <input> is intentional: script typing, Enter/ArrowUp/ArrowDown
+    // history, and stopPropagation() isolate console keystrokes from Scenery's global hotkeys.
     input.addEventListener("keydown", (event) => {
-      // Keep keystrokes in the field away from the sim's global hotkeys.
       event.stopPropagation();
       handleKey(event);
     });
