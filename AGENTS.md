@@ -81,6 +81,15 @@ the same `ViewerModel` operations, which edit those arrays for the selected atom
 
 ## Compliance carve-outs
 
+### Template-owned files (drift-checked)
+
+`Baton/scripts/check-template-drift.sh MolScope` compares template-owned infrastructure. The CSP
+addition under Design decisions below is the only intended difference.
+
+## Design decisions
+
+Deliberate departures from fleet conventions, kept here to explain them. No Baton check reads this section; exemptions a check needs stay under Compliance carve-outs.
+
 - **CSP `connect-src`:** `sim.config.json` → `connectSrc` adds `https://pubchem.ncbi.nlm.nih.gov`
   and `https://files.rcsb.org` so the dev/preview servers allow `load $name` and `load =pdbid`
   (`vite.config.ts` itself is the template's copy).
@@ -92,10 +101,6 @@ the same `ViewerModel` operations, which edit those arrays for the selected atom
   colours at run time (no literal colours).
 - **`src/common/model/library/data/`** holds third-party structure files (see `CREDITS.md`); they
   are not linted and must keep their original attribution.
-### Template-owned files (drift-checked)
-
-`Baton/scripts/check-template-drift.sh MolScope` compares template-owned infrastructure. The CSP
-addition above is the only intended difference.
 
 ## Testing
 
