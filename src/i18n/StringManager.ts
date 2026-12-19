@@ -17,6 +17,15 @@
  * 2. Add the same key + translated value to ALL other locale files
  *    (TypeScript will show an error here if any locale is missing a key)
  * 3. Expose the new StringProperty via a new getter method below
+ *
+ * ── JSON and getter layout (fleet standard, see Baton CONVENTIONS.md §4) ──────
+ * Top-level keys, in order: "title", "screens", domain groups, "a11y", "preferences".
+ * Accessibility text is nested per screen: "a11y.<screenKey>" matches "screens.<screenKey>";
+ * text shared by several screens goes in "a11y.common".
+ * Getters: getTitleStringProperty, getScreenNames, getA11yStrings (whole a11y tree),
+ * get<Screen>A11yStrings (one screen), getPreferences, and get<Group>Strings for every
+ * other top-level group. Fill {{placeholders}} with PatternStringProperty or
+ * StringUtils.fillIn, never String.replace.
  */
 
 import type { ReadOnlyProperty } from "scenerystack/axon";
@@ -109,73 +118,78 @@ export class StringManager {
   }
 
   /** Control-panel labels. */
-  public getControls() {
+  public getControlStrings() {
     return stringProperties.controls;
   }
 
   /** Structure-collection names, keyed by LibraryGroup value. */
-  public getGroups() {
+  public getGroupStrings() {
     return stringProperties.groups;
   }
 
   /** Rendering-style names, keyed by DisplayStyle value. */
-  public getStyles() {
+  public getStyleStrings() {
     return stringProperties.styles;
   }
 
   /** Colour-scheme names, keyed by ColorScheme value. */
-  public getColorSchemes() {
+  public getColorSchemeStrings() {
     return stringProperties.colorSchemes;
   }
 
   /** Label-mode names, keyed by LabelMode value. */
-  public getLabelModes() {
+  public getLabelModeStrings() {
     return stringProperties.labelModes;
   }
 
   /** Mouse picking-mode names, keyed by PickingMode value. */
-  public getPickingModes() {
+  public getPickingModeStrings() {
     return stringProperties.picking;
   }
 
   /** One-line usage hints per picking mode. */
-  public getHints() {
+  public getHintStrings() {
     return stringProperties.hints;
   }
 
   /** Info-panel patterns. */
-  public getInfo() {
+  public getInfoStrings() {
     return stringProperties.info;
   }
 
   /** Measurement unit patterns. */
-  public getUnits() {
+  public getUnitStrings() {
     return stringProperties.units;
   }
 
   /** Axis and unit-cell corner labels drawn in the viewer. */
-  public getAxisLabels() {
+  public getAxisLabelStrings() {
     return stringProperties.axisLabels;
   }
 
   /** Script-console message patterns, keyed by ScriptMessageKey. */
-  public getScriptMessages() {
+  public getScriptMessageStrings() {
     return stringProperties.script;
   }
 
   /** Actionable validation errors from structure imports. */
-  public getParseErrors() {
+  public getParseErrorStrings() {
     return stringProperties.parseErrors;
   }
 
   /** Keyboard-help dialog labels. */
-  public getKeyboardHelp() {
+  public getKeyboardHelpStrings() {
     return stringProperties.keyboardHelp;
   }
 
   /** Display names for the built-in structure library, keyed by LibraryEntry.nameKey. */
-  public getLibraryNames() {
+  public getLibraryNameStrings() {
     return stringProperties.library;
+  }
+
+  /** Accessibility strings for every screen, one group per screen key. */
+  public getA11yStrings() {
+    return stringProperties.a11y;
   }
 
   /**

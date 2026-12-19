@@ -15,7 +15,7 @@ import { StringManager } from "../../i18n/StringManager.js";
 import MolScopeHotkeyData from "../MolScopeHotkeyData.js";
 
 export const createViewerKeyboardHelpSection = (): KeyboardHelpSection =>
-  new KeyboardHelpSection(StringManager.getInstance().getKeyboardHelp().viewerHeadingStringProperty, [
+  new KeyboardHelpSection(StringManager.getInstance().getKeyboardHelpStrings().viewerHeadingStringProperty, [
     KeyboardHelpSectionRow.fromHotkeyData(MolScopeHotkeyData.ROTATE, {
       icon: KeyboardHelpIconFactory.arrowKeysRowIcon(),
     }),

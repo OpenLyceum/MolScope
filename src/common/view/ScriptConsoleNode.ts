@@ -29,7 +29,7 @@ export class ScriptConsoleNode extends MolScopePanel {
 
   public constructor(model: ViewerModel, bounds: Bounds2) {
     const strings = StringManager.getInstance();
-    const controls = strings.getControls();
+    const controls = strings.getControlStrings();
     const inner = bounds.width - 24;
 
     // The visible field. Scenery marks its rendered layers aria-hidden, so this element is for

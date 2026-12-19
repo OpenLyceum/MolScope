@@ -14,8 +14,8 @@ import { structureDisplayName } from "./formatters.js";
 export function createCurrentDetailsProperty(model: ViewerModel): TReadOnlyProperty<string> {
   const strings = StringManager.getInstance();
   const a11y = strings.getCommonA11yStrings();
-  const styles = strings.getStyles();
-  const schemes = strings.getColorSchemes();
+  const styles = strings.getStyleStrings();
+  const schemes = strings.getColorSchemeStrings();
   return DerivedProperty.deriveAny(
     [
       model.structureProperty,
