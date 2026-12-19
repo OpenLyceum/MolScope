@@ -55,8 +55,7 @@ export type Measurement = {
 };
 
 export type ConsoleLine =
-  | { readonly kind: "input"; readonly text: string }
-  | { readonly kind: "message"; readonly message: ScriptMessage };
+  { readonly kind: "input"; readonly text: string } | { readonly kind: "message"; readonly message: ScriptMessage };
 
 export const LoadState = {
   IDLE: "idle",
