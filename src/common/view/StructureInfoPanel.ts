@@ -39,10 +39,10 @@ export class StructureInfoPanel extends MolScopePanel {
 
   public constructor(model: ViewerModel, width: number, modes: readonly PickingModeValue[]) {
     const strings = StringManager.getInstance();
-    const info = strings.getInfo();
-    const controls = strings.getControls();
-    const hints = strings.getHints();
-    const modeNames = strings.getPickingModes();
+    const info = strings.getInfoStrings();
+    const controls = strings.getControlStrings();
+    const hints = strings.getHintStrings();
+    const modeNames = strings.getPickingModeStrings();
     const inner = width - 24;
 
     const titleText = new RichText("", {
@@ -213,7 +213,7 @@ function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-type InfoStrings = ReturnType<StringManager["getInfo"]>;
+type InfoStrings = ReturnType<StringManager["getInfoStrings"]>;
 
 function buildSummaryLines(
   structure: NonNullable<ViewerModel["structure"]>,

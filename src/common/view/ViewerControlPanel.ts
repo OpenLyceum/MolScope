@@ -58,14 +58,14 @@ export class ViewerControlPanel extends MolScopePanel {
 
   public constructor(model: ViewerModel, listParent: Node, options: ViewerControlPanelOptions) {
     const strings = StringManager.getInstance();
-    const controls = strings.getControls();
-    const info = strings.getInfo();
+    const controls = strings.getControlStrings();
+    const info = strings.getInfoStrings();
     const a11y = strings.getCommonA11yStrings();
-    const names: Readonly<Record<string, TReadOnlyProperty<string>>> = strings.getLibraryNames();
-    const groupNames = strings.getGroups();
-    const styleNames = strings.getStyles();
-    const schemeNames = strings.getColorSchemes();
-    const labelNames = strings.getLabelModes();
+    const names: Readonly<Record<string, TReadOnlyProperty<string>>> = strings.getLibraryNameStrings();
+    const groupNames = strings.getGroupStrings();
+    const styleNames = strings.getStyleStrings();
+    const schemeNames = strings.getColorSchemeStrings();
+    const labelNames = strings.getLabelModeStrings();
     const inner = options.width - 24;
     const column = (inner - 8) / 2;
     const disposers: (() => void)[] = [];

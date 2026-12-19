@@ -10,7 +10,7 @@ import { HotkeyData } from "scenerystack/scenery";
 import { StringManager } from "../i18n/StringManager.js";
 
 const REPO_NAME = "mol-scope";
-const keyboardHelp = StringManager.getInstance().getKeyboardHelp();
+const keyboardHelp = StringManager.getInstance().getKeyboardHelpStrings();
 
 const MolScopeHotkeyData = {
   ROTATE: new HotkeyData({

@@ -95,7 +95,7 @@ class MoleculeCanvasNode extends CanvasNode {
       axisY: MolScopeColors.axisYColorProperty.value.toCSS(),
       axisZ: MolScopeColors.axisZColorProperty.value.toCSS(),
     };
-    const axisLabels = StringManager.getInstance().getAxisLabels();
+    const axisLabels = StringManager.getInstance().getAxisLabelStrings();
     ctx.save();
     ctx.translate(bounds.minX, bounds.minY);
     this.moleculeRenderer.render(ctx, {
