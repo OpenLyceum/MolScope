@@ -1,12 +1,13 @@
-# MolScope — implementation notes
+# MolScope — Implementation Notes
 
-## Layers
+Architecture, rendering and invariants for maintainers. What the viewer computes (bonding rules,
+measurements, script language) is in [model.md](model.md).
+
+## Architecture
 
 ```
 src/
-  main.ts, brand.ts, splash.ts, assert.ts, init.ts
   MolScopeColors.ts, MolScopeConstants.ts, MolScopeNamespace.ts
-  i18n/StringManager.ts, strings_{en,es,fr}.json
   preferences/
     MolScopePreferencesModel.ts, MolScopePreferencesNode.ts
     molScopeQueryParameters.ts   (?perspective= boolean, default true)
@@ -28,6 +29,18 @@ operation. `ScriptEngine` never formats text: `ScriptMessage` is a discriminated
 `createCurrentDetailsProperty.ts`), picking-mode strings (`StructureInfoPanel.ts`), and canvas
 `OverlayColors` (`MoleculeViewerNode.ts`) are statically typed against `StringManager` and
 `MolScopeColors`.
+
+## Key design decisions
+
+- **One mutation path.** Menus, mouse modes, the keyboard cursor and scripts all call
+  `ViewerModel` methods, so a feature added to the menu is scriptable and vice versa.
+- **Canvas painter's algorithm, not WebGL.** Close to Jmol's software renderer, fast enough for
+  haemoglobin (see *Rendering*), and it keeps the single-file build dependency-free.
+- **Raw input listener** on the viewer instead of `DragListener` (see *Input*).
+- **Validate before install.** Parsers and `setStructure` reject nonfinite coordinates and
+  incompatible frames, so a bad import never replaces the loaded structure.
+- **Supersede, don't queue.** A newer script, load or Reset All cancels everything still pending
+  from an older one (see *Data loading*).
 
 ## Rendering
 
@@ -114,21 +127,17 @@ gotcha in `AGENTS.md`. Screen views live for the whole sim and are not disposed.
 
 ## Testing
 
-Requires Node >= 26 (`engines.node` / `devEngines.runtime`); TypeScript tooling scripts run
-natively with `node`.
-
-- `npm test` (Vitest):
-  - `tests/common/parsers.test.ts`, `tests/common/selection.test.ts`,
-    `tests/common/geometry.test.ts`, `tests/common/script-engine.test.ts`,
-    `tests/common/review-regressions.test.ts`
-  - `tests/memory-leak.test.ts` — `describeDisposalLeaks` over `MoleculeViewerNode`,
-    `StructureInfoPanel`, `ScriptConsoleNode`, `ViewerControlPanel`, and `CrystalControlPanel`
-- `npm run test:browser` — runs `tests/browser/review-regressions.spec.ts` in Chromium
-- `npm run test:soak` — headless (`tests/soak/headless.soak.ts` via `npm run test:soak:headless`)
-  and browser Reset-All (`tests/soak/browser.spec.ts` via `npm run test:soak:browser`) memory soaks
-- `npm run test:fuzz` (`test:fuzz:quick`, `test:fuzz:long`) — Playwright fuzz smoke
-  (`tests/fuzz/fuzz.spec.ts`)
-- `npm run test:architecture` — Node test runner specs (`tests/architecture.node-test.ts`,
-  `tests/biome-plugins.node-test.ts`)
-
-CI gate: `npm run lint && npm run check && npm run check:architecture && npm run check:unused && npm run build && npm test`.
+- Vitest: `tests/common/parsers.test.ts` (the four formats, crystal bonding and polyhedra),
+  `tests/common/selection.test.ts` (Jmol atom expressions), `tests/common/geometry.test.ts`
+  (measurements, `Rotation3`, unit cells), `tests/common/script-engine.test.ts` (commands and
+  picking), and `tests/common/review-regressions.test.ts` (multi-frame compatibility, coordinate
+  validation keeping the active structure, asymmetric packing, superseded scripts).
+- `tests/memory-leak.test.ts` covers `MoleculeViewerNode`, `StructureInfoPanel`,
+  `ScriptConsoleNode` and `ViewerControlPanel` (in its molecule and crystal configurations).
+- `tests/browser/review-regressions.spec.ts` (Chromium): measurements and picked coordinates
+  follow vibrating positions; keyboard picking skips hidden atoms; Reset All cancels a delayed
+  console script with its later commands and output; packing controls and the cell outline match
+  asymmetric scripts and imported CIFs; bad imports keep the loaded molecule and show translated
+  errors in every locale.
+- The fuzz test is what catches pointer listeners left attached after a touch release (see
+  *Input*).

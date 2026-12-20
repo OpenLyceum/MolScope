@@ -1,7 +1,26 @@
-# MolScope — model
+# MolScope — Model
 
 What the viewer computes, and the conventions it shares with Jmol. Everything here lives in the
-Scenery-free modules under `src/common/model/`.
+Scenery-free modules under `src/common/model/`. Rendering, input and loading are described in
+[implementation-notes.md](implementation-notes.md).
+
+## Overview
+
+MolScope is a molecular viewer, not a simulation of dynamics: it reads structure files, perceives
+bonds and secondary structure, and lets students rotate, restyle, select, label and measure
+molecules with menus, the mouse or a Jmol-style script console. Three screens share one viewer:
+
+- **Molecules**: 39 small molecules in five collections (basics, shapes, biochemistry, drugs,
+  motion), including water and CO₂ vibrations and an ethane torsion scan. Students measure bond
+  lengths, angles and torsions and compare VSEPR shapes.
+- **Biomolecules**: eight PDB structures (crambin, ubiquitin, insulin, GFP, trypsin–BPTI,
+  haemoglobin in two states, B-DNA) shown as cartoon, trace or backbone, with hydrogen bonds and
+  secondary-structure colouring.
+- **Crystals**: twelve Crystallography Open Database structures (rock salt to perovskite) packed
+  into unit cells, with coordination polyhedra.
+
+Any screen can also open a local PDB, MOL/SDF, XYZ or CIF file, or fetch from PubChem
+(`load $name`) or the RCSB PDB (`load =PDBID`).
 
 ## Structures
 
@@ -40,7 +59,7 @@ cut-off), and when anion formers (Pauling χ ≥ 2.5) are present, cation–cati
 
 From HELIX/SHEET records when present. Otherwise (as with Jmol's `calculate structure`) from Cα
 geometry: Cα(i)–Cα(i+3) of 4.6–5.7 Å with Cα(i)–Cα(i+4) of 5.6–6.8 Å marks a helix; an extended
-Cα(i)–Cα(i+2) > 6.3 Å run marks a strand. This is a coarse fallback, not DSSP, so the info panel
+run with Cα(i)–Cα(i+2) > 6.3 Å and Cα(i)–Cα(i+4) > 12.4 Å marks a strand. This is a coarse fallback, not DSSP, so the info panel
 says which source a protein's secondary structure came from (`Structure.secondaryStructureSource`).
 
 ### Unit cells
@@ -138,9 +157,32 @@ A new script, file/menu load or Reset All supersedes an older script operation. 
 load cannot install its structure, run later commands on the new molecule, or append output to
 the newer console state. Commands within one active script still execute in order.
 
+## Simplifications and assumptions
+
 ### Differences from Jmol
 
 MolScope implements a subset. Not supported: surfaces and isosurfaces, `dots`, the full `set`
 vocabulary, `define`, variables and flow control, `write`, model kit editing, minimisation, PDB
 biological assemblies, mmCIF, and Jmol's DSSP. Integer `spacefill n` uses RasMol units
 (n/250 Å) as Jmol does.
+
+### Other limits
+
+- Bonds, secondary structure and hydrogen bonds are perceived from geometry with fixed distance
+  windows (above), so unusual geometries can gain or lose a bond; explicit file bonds win.
+- Hydrogen bonds have no angle criterion, and polyhedra are drawn by an electronegativity rule,
+  not from bond-valence analysis.
+- Vibration amplitudes are illustrative (see *Vibrations and animation*).
+- Library small-molecule geometries are PubChem's computed 3D conformers, not experimental
+  structures.
+
+## References
+
+- PubChem 3D conformers (NIH NCBI), the RCSB Protein Data Bank and the Crystallography Open
+  Database supply the library files; `CREDITS.md` lists every file's source and terms.
+- B. Cordero et al., “Covalent radii revisited,” *Dalton Trans.* (2008) 2832–2838 (autobond).
+- A. Bondi, *J. Phys. Chem.* **68** (1964) 441–451, and S. Alvarez, *Dalton Trans.* **42** (2013)
+  8617–8636 (van der Waals radii).
+- Jmol: an open-source Java viewer for chemical structures in 3D, jmol.sourceforge.net (autobond
+  rule, CPK and chain colours, script syntax); RasMol (amino colours, spacefill units).
+- IUPAC, *Basic Terminology of Stereochemistry* (1996), for the torsion-angle sign convention.
