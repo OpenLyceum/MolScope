@@ -19,6 +19,7 @@ import type {
   SecondaryStructureSourceValue,
   SecondaryStructureValue,
   Structure,
+  StructureWarning,
 } from "./Structure.js";
 import { ResidueKind, SecondaryStructure, SecondaryStructureSource } from "./Structure.js";
 import { validateFrames } from "./StructureValidation.js";
@@ -81,7 +82,10 @@ export type BuildInput = {
   readonly perceive?: boolean;
   readonly ranges?: readonly StructureRange[];
   readonly unitCell?: UnitCell | null;
-  readonly skipLikePairs?: boolean;
+  /** Use the crystal bonding rules of {@link perceiveBonds}. */
+  readonly crystal?: boolean;
+  readonly cationCoordination?: Int32Array;
+  readonly warnings?: readonly StructureWarning[];
   readonly cellRange?: Vec3;
 };
 
@@ -104,7 +108,7 @@ export function buildStructure(input: BuildInput): Structure {
 
   let bonds: Bond[] = [...(input.bonds ?? [])];
   if (input.perceive !== false && (bonds.length === 0 || isBiomolecule)) {
-    const perceived = perceiveBonds(atoms, positions, input.skipLikePairs ? { skipLikePairs: true } : {});
+    const perceived = perceiveBonds(atoms, positions, { crystal: input.crystal === true });
     bonds = mergeBonds(bonds, perceived);
   }
 
@@ -117,6 +121,8 @@ export function buildStructure(input: BuildInput): Structure {
     frames: input.frames,
     unitCell: input.unitCell ?? null,
     cellRange: input.cellRange ? [...input.cellRange] : [1, 1, 1],
+    cationCoordination: input.cationCoordination ?? null,
+    warnings: input.warnings ?? [],
     isBiomolecule,
     secondaryStructureSource,
   };
@@ -232,6 +238,7 @@ function buildResidues(atoms: Atom[]): Residue[] {
     if (
       !(cur && prev) ||
       cur.residueNumber !== prev.residueNumber ||
+      cur.insertionCode !== prev.insertionCode ||
       cur.chain !== prev.chain ||
       cur.residueName !== prev.residueName
     ) {

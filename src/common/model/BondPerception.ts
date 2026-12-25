@@ -8,6 +8,8 @@ import { BOND_PERCEPTION_SETTINGS } from "../../MolScopeConstants.js";
  * keeps it O(n) so whole proteins rebond instantly.
  */
 
+import type { ElementData } from "./Elements.js";
+import { isMetal } from "./Elements.js";
 import type { Atom, Bond } from "./Structure.js";
 
 /** Jmol's default `bondTolerance`, Å. */
@@ -19,14 +21,47 @@ const MIN_BOND_DISTANCE: number = BOND_PERCEPTION_SETTINGS.MIN_BOND_DISTANCE;
 /** Pauling electronegativity at or above which an element counts as an anion former (S, N, O, halogens…). */
 const ANION_ELECTRONEGATIVITY: number = BOND_PERCEPTION_SETTINGS.ANION_ELECTRONEGATIVITY;
 
+const LIKE_NONMETAL_TOLERANCE: number = BOND_PERCEPTION_SETTINGS.LIKE_NONMETAL_TOLERANCE;
+const METAL_SHELL_RATIO: number = BOND_PERCEPTION_SETTINGS.METAL_SHELL_RATIO;
+
 export type BondPerceptionOptions = {
   /**
-   * Crystal mode. When the structure has more than one element, skip bonds between atoms of the
-   * same element (Cs–Cs in CsCl sits inside the covalent cut-off), and when it also has anion
-   * formers, skip cation–cation contacts (Ca–Ti in perovskite). Pure metals keep their bonds.
+   * Crystal mode, where ions and metals sit inside the covalent cut-off without being bonded:
+   *  - with more than one element, metals do not bond to their own kind (Cs–Cs in CsCl);
+   *  - with anion formers present, metals do not bond to any other cation (Ca–Ti in perovskite, Mg–Si in silicates);
+   *  - like nonmetals, and pairs of nonmetals that are both cations, bond only near their covalent distance
+   *    (S–S in pyrite and C–C in organic crystals, but not Si–Si across an oxide);
+   *  - metal–metal bonds that remain reach only the nearest shell (8 neighbours in bcc iron, not 14).
    */
-  readonly skipLikePairs?: boolean;
+  readonly crystal?: boolean;
 };
+
+/** Decides how far apart two elements may be and still bond, in Å; 0 when they never bond. */
+type CutoffRule = (a: ElementData, b: ElementData) => number;
+
+function covalentCutoff(a: ElementData, b: ElementData): number {
+  return a.covalentRadius + b.covalentRadius + BOND_TOLERANCE;
+}
+
+function crystalCutoffRule(atoms: readonly Atom[]): CutoffRule {
+  const multipleElements = new Set(atoms.map((atom) => atom.element.number)).size > 1;
+  const isCation = (element: ElementData) => element.electronegativity < ANION_ELECTRONEGATIVITY;
+  const hasAnions = atoms.some((atom) => !isCation(atom.element));
+  return (a, b) => {
+    const bothCations = hasAnions && isCation(a) && isCation(b);
+    if (isMetal(a) || isMetal(b)) {
+      return (multipleElements && a === b) || bothCations ? 0 : covalentCutoff(a, b);
+    }
+    return a === b || bothCations
+      ? a.covalentRadius + b.covalentRadius + LIKE_NONMETAL_TOLERANCE
+      : covalentCutoff(a, b);
+  };
+}
+
+/** Upper bound on the length of any bond among these atoms, Å. */
+export function longestCutoff(atoms: readonly Atom[]): number {
+  return 2 * Math.max(0, ...new Set(atoms.map((atom) => atom.element.covalentRadius))) + BOND_TOLERANCE;
+}
 
 export function perceiveBonds(
   atoms: readonly Atom[],
@@ -34,19 +69,12 @@ export function perceiveBonds(
   options: BondPerceptionOptions = {},
 ): Bond[] {
   const n = atoms.length;
-  const bonds: Bond[] = [];
   if (n === 0) {
-    return bonds;
+    return [];
   }
-  let maxRadius = 0;
-  for (const atom of atoms) {
-    maxRadius = Math.max(maxRadius, atom.element.covalentRadius);
-  }
-  const cellSize = 2 * maxRadius + BOND_TOLERANCE;
-  const multipleElements = new Set(atoms.map((atom) => atom.element.number)).size > 1;
-  const skipLike = options.skipLikePairs === true && multipleElements;
-  const skipCations = skipLike && atoms.some((atom) => atom.element.electronegativity >= ANION_ELECTRONEGATIVITY);
-  const isCation = (atom: Atom) => atom.element.electronegativity < ANION_ELECTRONEGATIVITY;
+  const cutoffOf = options.crystal ? crystalCutoffRule(atoms) : covalentCutoff;
+  const bonds: Bond[] = [];
+  const cellSize = longestCutoff(atoms);
 
   const grid = new Map<string, number[]>();
   const keyOf = (i: number, j: number, k: number) => `${i},${j},${k}`;
@@ -71,22 +99,36 @@ export function perceiveBonds(
     if (!atomA) {
       continue;
     }
-    collectBondsFromNeighbors(
-      a,
-      atomA,
-      atoms,
-      positions,
-      n,
-      cellOf(a),
-      keyOf,
-      grid,
-      skipLike,
-      skipCations,
-      isCation,
-      bonds,
-    );
+    collectBondsFromNeighbors(a, atomA, atoms, positions, n, cellOf(a), keyOf, grid, cutoffOf, bonds);
   }
-  return bonds;
+  return options.crystal ? keepNearestMetalShell(atoms, positions, bonds) : bonds;
+}
+
+/** Drops metal–metal bonds beyond the first coordination shell of that pair of elements. */
+function keepNearestMetalShell(atoms: readonly Atom[], positions: Float64Array, bonds: readonly Bond[]): Bond[] {
+  const pairOf = ({ a, b }: Bond): string | null => {
+    const [elementA, elementB] = [atoms[a]?.element, atoms[b]?.element];
+    return elementA && elementB && isMetal(elementA) && isMetal(elementB)
+      ? [elementA.number, elementB.number].sort((x, y) => x - y).join("-")
+      : null;
+  };
+  const lengthOf = ({ a, b }: Bond) =>
+    Math.hypot(
+      (positions[3 * a] ?? 0) - (positions[3 * b] ?? 0),
+      (positions[3 * a + 1] ?? 0) - (positions[3 * b + 1] ?? 0),
+      (positions[3 * a + 2] ?? 0) - (positions[3 * b + 2] ?? 0),
+    );
+  const shortest = new Map<string, number>();
+  for (const bond of bonds) {
+    const pair = pairOf(bond);
+    if (pair) {
+      shortest.set(pair, Math.min(shortest.get(pair) ?? Number.POSITIVE_INFINITY, lengthOf(bond)));
+    }
+  }
+  return bonds.filter((bond) => {
+    const pair = pairOf(bond);
+    return !pair || lengthOf(bond) <= METAL_SHELL_RATIO * (shortest.get(pair) ?? 0);
+  });
 }
 
 function collectBondsFromNeighbors(
@@ -98,9 +140,7 @@ function collectBondsFromNeighbors(
   cell: readonly [number, number, number],
   keyOf: (i: number, j: number, k: number) => string,
   grid: Map<string, number[]>,
-  skipLike: boolean,
-  skipCations: boolean,
-  isCation: (atom: Atom) => boolean,
+  cutoffOf: CutoffRule,
   bonds: Bond[],
 ): void {
   const [i, j, k] = cell;
@@ -115,7 +155,7 @@ function collectBondsFromNeighbors(
           continue;
         }
         for (const b of bucket) {
-          maybeAddBond(a, b, atomA, atoms, positions, ax, ay, az, n, skipLike, skipCations, isCation, bonds);
+          maybeAddBond(a, b, atomA, atoms, positions, ax, ay, az, n, cutoffOf, bonds);
         }
       }
     }
@@ -132,23 +172,21 @@ function maybeAddBond(
   ay: number,
   az: number,
   n: number,
-  skipLike: boolean,
-  skipCations: boolean,
-  isCation: (atom: Atom) => boolean,
+  cutoffOf: CutoffRule,
   bonds: Bond[],
 ): void {
   if (b <= a) {
     return;
   }
   const atomB = atoms[b];
-  if (!atomB || shouldSkipPair(atomA, atomB, skipLike, skipCations, isCation)) {
+  if (!atomB) {
     return;
   }
   const dx = (positions[3 * b] ?? 0) - ax;
   const dy = (positions[3 * b + 1] ?? 0) - ay;
   const dz = (positions[3 * b + 2] ?? 0) - az;
   const d2 = dx * dx + dy * dy + dz * dz;
-  const cutoff = atomA.element.covalentRadius + atomB.element.covalentRadius + BOND_TOLERANCE;
+  const cutoff = cutoffOf(atomA.element, atomB.element);
   if (d2 >= cutoff * cutoff || d2 <= MIN_BOND_DISTANCE * MIN_BOND_DISTANCE) {
     return;
   }
@@ -157,14 +195,4 @@ function maybeAddBond(
     return;
   }
   bonds.push({ a, b, order: 1 });
-}
-
-function shouldSkipPair(
-  atomA: Atom,
-  atomB: Atom,
-  skipLike: boolean,
-  skipCations: boolean,
-  isCation: (atom: Atom) => boolean,
-): boolean {
-  return (skipLike && atomA.element === atomB.element) || (skipCations && isCation(atomA) && isCation(atomB));
 }

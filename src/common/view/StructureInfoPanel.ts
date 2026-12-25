@@ -11,14 +11,14 @@ import { STRUCTURE_INFO_PANEL_SETTINGS } from "../../MolScopeConstants.js";
 import { Multilink } from "scenerystack/axon";
 import { toFixed } from "scenerystack/dot";
 import { StringUtils } from "scenerystack/phetcommon";
-import { HBox, HSeparator, RichText, Text, VBox } from "scenerystack/scenery";
+import { HBox, HSeparator, RichText, VBox } from "scenerystack/scenery";
 import { StringManager } from "../../i18n/StringManager.js";
 import MolScopeColors from "../../MolScopeColors.js";
 import { MolScopePanel } from "../MolScopePanel.js";
 import { hillFormula, molarMass } from "../model/Composition.js";
-import { PickingMode, type PickingModeValue } from "../model/ScriptEngine.js";
-import { SecondaryStructureSource } from "../model/Structure.js";
-import { LoadState, type ViewerModel } from "../model/ViewerModel.js";
+import { NEEDED_PICKS, PickingMode, type PickingModeValue } from "../model/ScriptEngine.js";
+import { SecondaryStructureSource, type Structure, type StructureWarning } from "../model/Structure.js";
+import { LoadState, type LoadStateValue, type ViewerModel } from "../model/ViewerModel.js";
 import { CONTROL_FONT, heading, pushButton, radioGroup, SMALL_FONT } from "./ControlFactory.js";
 import { disposeSubtree } from "./disposeSubtree.js";
 import {
@@ -28,11 +28,10 @@ import {
   formatPosition,
   structureDisplayName,
 } from "./formatters.js";
+import { escapeHtml, toPlainText } from "./richTextMarkup.js";
 
 /** Measurements listed before older ones scroll off. */
 const MAX_LISTED_MEASUREMENTS: number = STRUCTURE_INFO_PANEL_SETTINGS.MAX_LISTED_MEASUREMENTS;
-
-const NEEDED_PICKS: Partial<Record<PickingModeValue, number>> = { distance: 2, angle: 3, torsion: 4 };
 
 export class StructureInfoPanel extends MolScopePanel {
   private readonly disposeStructureInfoPanel: () => void;
@@ -43,6 +42,7 @@ export class StructureInfoPanel extends MolScopePanel {
     const controls = strings.getControlStrings();
     const hints = strings.getHintStrings();
     const modeNames = strings.getPickingModeStrings();
+    const a11y = strings.getCommonA11yStrings();
     const inner = width - 24;
 
     const titleText = new RichText("", {
@@ -57,12 +57,16 @@ export class StructureInfoPanel extends MolScopePanel {
       lineWrap: inner,
       leading: 3,
     });
-    const statusText = new Text("", { font: SMALL_FONT, fill: MolScopeColors.mutedTextColorProperty, maxWidth: inner });
+    const statusText = new RichText("", {
+      font: SMALL_FONT,
+      fill: MolScopeColors.mutedTextColorProperty,
+      lineWrap: inner,
+    });
 
     const modeGroup = radioGroup(
       model.pickingModeProperty,
       modes.map((mode) => ({ value: mode, label: modeNames[`${mode}StringProperty`] })),
-      strings.getCommonA11yStrings().pickingModeStringProperty,
+      a11y.pickingModeStringProperty,
       inner - 20,
     );
     const hintText = new RichText("", {
@@ -78,13 +82,23 @@ export class StructureInfoPanel extends MolScopePanel {
       leading: 2,
     });
     const clearButton = pushButton(controls.clearMeasurementsStringProperty, () => model.clearMeasurements());
+    const announceSelection = () => {
+      const count = model.displayState?.selectedCount() ?? 0;
+      this.addAccessibleResponse(StringUtils.fillIn(info.selectedStringProperty.value, { count }));
+    };
     // Every menu edits only the selection, so offer a way back to "all" (and an empty start for Select mode).
     const selectionButtons = new HBox({
       spacing: STRUCTURE_INFO_PANEL_SETTINGS.SELECTION_BUTTONS_SPACING,
       justify: "left",
       children: [
-        pushButton(controls.selectAllStringProperty, () => model.selectAll()),
-        pushButton(controls.selectNoneStringProperty, () => model.selectNone()),
+        pushButton(controls.selectAllStringProperty, () => {
+          model.selectAll();
+          announceSelection();
+        }),
+        pushButton(controls.selectNoneStringProperty, () => {
+          model.selectNone();
+          announceSelection();
+        }),
       ],
     });
 
@@ -93,30 +107,40 @@ export class StructureInfoPanel extends MolScopePanel {
       const state = model.displayState;
       const loading = model.loadStateProperty.value === LoadState.LOADING;
       const error = model.loadStateProperty.value === LoadState.ERROR;
-      statusText.string = loading
+      const status = loading
         ? info.loadingStringProperty.value
         : error
           ? StringUtils.fillIn(info.loadErrorStringProperty.value, {
               reason: formatLoadError(model.loadErrorProperty.value),
             })
           : "";
+      statusText.string = escapeHtml(status);
       statusText.visible = loading || error;
+      // Scenery cannot place an empty paragraph, so empty text becomes null, here and below.
+      statusText.accessibleParagraph = status || null;
       if (!(structure && state)) {
         titleText.string = info.noStructureStringProperty.value;
+        titleText.accessibleParagraph = info.noStructureStringProperty.value;
         detailsText.string = "";
+        detailsText.accessibleParagraph = null;
         return;
       }
-      titleText.string = escapeHtml(structureDisplayName(model));
+      const title = structureDisplayName(model);
+      titleText.string = escapeHtml(title);
+      titleText.accessibleParagraph = title || null;
       const lines = buildSummaryLines(structure, state, model, info);
       const selected = state.selectedCount();
       const partial = selected !== state.atomCount;
       detailsText.string = lines.join("<br>");
+      detailsText.accessibleParagraph = lines.map(toPlainText).join("; ");
       selectionButtons.visible = partial || model.pickingModeProperty.value === PickingMode.SELECT;
     };
 
     const updatePicking = () => {
       const mode = model.pickingModeProperty.value;
-      hintText.string = escapeHtml(hints[`${mode}StringProperty`].value);
+      const hint = hints[`${mode}StringProperty`].value;
+      hintText.string = escapeHtml(hint);
+      hintText.accessibleParagraph = hint;
       const structure = model.structure;
       const needed = NEEDED_PICKS[mode];
       const pending = model.pendingPicksProperty.value;
@@ -130,16 +154,18 @@ export class StructureInfoPanel extends MolScopePanel {
         lines.push(formatPosition(model.currentPositions(), picked));
       }
       pickText.string = lines.join("<br>");
+      pickText.accessibleParagraph = lines.map(toPlainText).join("; ") || null;
       pickText.visible = lines.length > 0;
       const measurements = model.measurementsProperty.value;
       const atoms = model.structure?.atoms ?? [];
-      measurementText.string = measurements
-        .slice(-MAX_LISTED_MEASUREMENTS)
-        .map((m) => {
-          const names = m.atoms.map((i) => atoms[i]?.name ?? "?").join("–");
-          return `${escapeHtml(names)}: ${formatMeasurement(m.atoms.length, model.measurementValue(m))}`;
-        })
-        .join("<br>");
+      const listed = measurements.slice(-MAX_LISTED_MEASUREMENTS).map((m) => {
+        const names = m.atoms.map((i) => atoms[i]?.name ?? "?").join("–");
+        return `${escapeHtml(names)}: ${formatMeasurement(m.atoms.length, model.measurementValue(m))}`;
+      });
+      measurementText.string = listed.join("<br>");
+      measurementText.accessibleParagraph = StringUtils.fillIn(a11y.measurementListStringProperty.value, {
+        list: listed.map(toPlainText).join("; "),
+      });
       measurementBox.visible = measurements.length > 0;
     };
 
@@ -158,7 +184,10 @@ export class StructureInfoPanel extends MolScopePanel {
         model.loadErrorProperty,
         model.frameIndexProperty,
         model.pickingModeProperty,
-        info.atomsBondsStringProperty,
+        // Every string the summary reads, so none lags behind a change of language.
+        ...Object.values(info),
+        ...Object.values(strings.getParseErrorStrings()),
+        ...Object.values(strings.getLibraryNameStrings()),
       ],
       updateSummary,
     );
@@ -172,6 +201,10 @@ export class StructureInfoPanel extends MolScopePanel {
         model.frameIndexProperty,
         model.vibrationTimeProperty,
         model.vibrationProperty,
+        a11y.measurementListStringProperty,
+        ...Object.values(hints),
+        ...Object.values(info),
+        ...Object.values(strings.getUnitStrings()),
       ],
       updatePicking,
     );
@@ -195,9 +228,27 @@ export class StructureInfoPanel extends MolScopePanel {
     });
     super(content, { minWidth: width, maxWidth: width });
 
+    // A failed load leaves the picture unchanged, and one with warnings looks normal, so say both aloud.
+    const announceLoadError = (state: LoadStateValue) => {
+      if (state === LoadState.ERROR) {
+        this.addAccessibleResponse(
+          StringUtils.fillIn(info.loadErrorStringProperty.value, {
+            reason: formatLoadError(model.loadErrorProperty.value),
+          }),
+        );
+      }
+    };
+    const announceWarnings = (structure: Structure | null) => {
+      this.addAccessibleResponse((structure?.warnings ?? []).map((w) => formatWarning(w, info)).join(" "));
+    };
+    model.loadStateProperty.lazyLink(announceLoadError);
+    model.structureProperty.lazyLink(announceWarnings);
+
     this.disposeStructureInfoPanel = () => {
       summaryMultilink.dispose();
       pickingMultilink.dispose();
+      model.loadStateProperty.unlink(announceLoadError);
+      model.structureProperty.unlink(announceWarnings);
       disposeSubtree(content);
     };
   }
@@ -208,12 +259,11 @@ export class StructureInfoPanel extends MolScopePanel {
   }
 }
 
-/** RichText interprets markup; structure titles and atom names come from files. */
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
 type InfoStrings = ReturnType<StringManager["getInfoStrings"]>;
+
+function formatWarning(warning: StructureWarning, info: InfoStrings): string {
+  return StringUtils.fillIn(info[`${warning.key}StringProperty`].value, warning);
+}
 
 function buildSummaryLines(
   structure: NonNullable<ViewerModel["structure"]>,
@@ -233,6 +283,7 @@ function buildSummaryLines(
   pushSecondaryStructureLine(lines, structure, info);
   pushCellLines(lines, structure, info);
   pushFrameCommentLine(lines, structure, model);
+  lines.push(...structure.warnings.map((warning) => escapeHtml(formatWarning(warning, info))));
   const selected = state.selectedCount();
   if (selected !== state.atomCount) {
     lines.push(StringUtils.fillIn(info.selectedStringProperty.value, { count: selected }));

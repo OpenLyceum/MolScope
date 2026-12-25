@@ -123,6 +123,29 @@ describe("actual crystal packing", () => {
   });
 });
 
+describe("cell preset after an interrupted load", () => {
+  it("returns to the packing on screen when a script cancels a repack", async () => {
+    const model = makeModel();
+    await model.loadEntry("sodium-chloride");
+    model.cellRangeProperty.value = 2;
+    await model.runScript("axes on");
+    expect(model.cellRangeProperty.value).toBe(1);
+    expect(model.structure?.atoms).toHaveLength(27);
+    model.cellRangeProperty.value = 2;
+    await expect.poll(() => model.structure?.atoms.length).toBe(125);
+  });
+
+  it("returns to the packing on screen when a file fails to open", async () => {
+    const model = makeModel();
+    await model.loadEntry("sodium-chloride");
+    model.cellRangeProperty.value = 2;
+    expect(() => model.loadText("", "empty.pdb")).toThrow("empty");
+    expect(model.cellRangeProperty.value).toBe(1);
+    expect(model.loadStateProperty.value).toBe("error");
+    expect(model.loadErrorProperty.value).toBe("empty");
+  });
+});
+
 describe("superseded script operations", () => {
   for (const action of ["reset", "library", "file", "script"] as const) {
     it.each(["resolve", "reject"] as const)(

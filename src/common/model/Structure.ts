@@ -41,6 +41,8 @@ export type Atom = {
   readonly residueName: string;
   /** Residue sequence number; 0 for small molecules. */
   readonly residueNumber: number;
+  /** PDB insertion code (the "A" of residue 52A); empty when none. */
+  readonly insertionCode: string;
   /** Chain identifier; empty for small molecules. */
   readonly chain: string;
   /** PDB HETATM record (ligands, waters, ions). */
@@ -96,6 +98,12 @@ export type Frame = {
   readonly vibrations: Float64Array | null;
 };
 
+/** Something the parser could not honour, though the structure still loaded. */
+export type StructureWarning =
+  | { readonly key: "symmetrySkipped"; readonly count: number }
+  | { readonly key: "symmetryMissing" }
+  | { readonly key: "modelsSkipped"; readonly count: number };
+
 export type Structure = {
   readonly title: string;
   /** Source format, for the info panel ("PDB", "MOL", "XYZ", "CIF"). */
@@ -108,6 +116,13 @@ export type Structure = {
   readonly unitCell: UnitCell | null;
   /** Actual packed dimensions along a, b, c; [1,1,1] for unpacked files. */
   readonly cellRange: Vec3;
+  /**
+   * Crystals only: for each atom, the number of neighbours its site has in the infinite crystal when it is
+   * a cation centre (less electronegative than all of them), else 0. Atoms at the edge of the packed block
+   * have fewer bonds than this. Null when the file's bonds are already complete (molecules).
+   */
+  readonly cationCoordination: Int32Array | null;
+  readonly warnings: readonly StructureWarning[];
   /** True for structures with polymer residues (cartoon/trace make sense). */
   readonly isBiomolecule: boolean;
   /** Where protein secondary structure came from, so the view can say when it is only estimated. */

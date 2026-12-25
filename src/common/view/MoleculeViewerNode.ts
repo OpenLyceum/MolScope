@@ -8,7 +8,7 @@ import { MOLECULE_VIEWER_NODE_SETTINGS } from "../../MolScopeConstants.js";
  *   drag            rotate (trackball about the screen x/y axes)
  *   shift-drag      zoom (vertical) and roll about the view axis (horizontal)
  *   ctrl/alt-drag   translate
- *   wheel           zoom
+ *   wheel           zoom, in proportion to the travel
  *   hover           tooltip naming the atom under the pointer
  *   click           pick the atom (identify / measure / select / centre, per mouse mode)
  *
@@ -38,11 +38,13 @@ import MolScopeColors from "../../MolScopeColors.js";
 import MolScopeHotkeyData from "../MolScopeHotkeyData.js";
 import type { PolymerPath } from "../model/CartoonGeometry.js";
 import { buildPolymerPaths } from "../model/CartoonGeometry.js";
+import { NEEDED_PICKS, PickingMode } from "../model/ScriptEngine.js";
 import type { Structure } from "../model/Structure.js";
 import type { Measurement, ViewerModel } from "../model/ViewerModel.js";
 import { disposeSubtree } from "./disposeSubtree.js";
-import { formatAtomDescription, formatMeasurement } from "./formatters.js";
+import { formatAtomDescription, formatMeasurement, formatPosition } from "./formatters.js";
 import { MoleculeRenderer, type OverlayColors } from "./MoleculeRenderer.js";
+import { wheelZoomFactor } from "./wheel.js";
 
 /** Degrees of rotation per pixel of drag. */
 const DEGREES_PER_PIXEL: number = MOLECULE_VIEWER_NODE_SETTINGS.DEGREES_PER_PIXEL;
@@ -58,6 +60,7 @@ const TOOLTIP_FONT = new PhetFont(MOLECULE_VIEWER_NODE_SETTINGS.TOOLTIP_FONT_SIZ
 class MoleculeCanvasNode extends CanvasNode {
   public readonly moleculeRenderer = new MoleculeRenderer();
   private readonly model: ViewerModel;
+  private paintedSinceCheck = false;
   private paths: PolymerPath[] = [];
   private pathsFor: { structure: Structure | null; frame: number } = { structure: null, frame: -1 };
 
@@ -66,7 +69,15 @@ class MoleculeCanvasNode extends CanvasNode {
     this.model = model;
   }
 
+  /** True once after each paint: the projection has changed since the last call. */
+  public consumePainted(): boolean {
+    const painted = this.paintedSinceCheck;
+    this.paintedSinceCheck = false;
+    return painted;
+  }
+
   public paintCanvas(ctx: CanvasRenderingContext2D): void {
+    this.paintedSinceCheck = true;
     const model = this.model;
     const state = model.displayState;
     const structure = model.structure;
@@ -161,6 +172,7 @@ export class MoleculeViewerNode extends Node {
 
   public constructor(model: ViewerModel, viewBounds: Bounds2, providedOptions?: MoleculeViewerNodeOptions) {
     const a11y = StringManager.getInstance().getCommonA11yStrings();
+    const info = StringManager.getInstance().getInfoStrings();
     super({
       tagName: "div",
       focusable: true,
@@ -225,7 +237,6 @@ export class MoleculeViewerNode extends Node {
 
     this.tooltipLink = () => this.updateTooltip();
     model.hoveredAtomProperty.lazyLink(this.tooltipLink);
-    model.rotationProperty.lazyLink(this.tooltipLink);
 
     this.measurementsLink = (next, prev) => {
       if (prev && next.length > prev.length) {
@@ -239,7 +250,13 @@ export class MoleculeViewerNode extends Node {
     model.measurementsProperty.lazyLink(this.measurementsLink);
 
     this.currentAtomDescriptionProperty = new DerivedProperty(
-      [model.hoveredAtomProperty, model.structureProperty],
+      [
+        model.hoveredAtomProperty,
+        model.structureProperty,
+        // Read by formatAtomDescription.
+        info.atomStringProperty,
+        info.residueStringProperty,
+      ],
       (index, structure) => (structure && index !== null ? formatAtomDescription(structure, index) : ""),
     );
     this.currentAtomStringProperty = new PatternStringProperty(a11y.currentAtomStringProperty, {
@@ -321,7 +338,7 @@ export class MoleculeViewerNode extends Node {
           const p = this.localPoint(event);
           const atom = this.canvasNode.moleculeRenderer.pick(p.x, p.y);
           if (atom !== null) {
-            model.pickAtom(atom);
+            this.pickAtom(atom);
           }
         }
       }
@@ -359,9 +376,10 @@ export class MoleculeViewerNode extends Node {
         }
       },
       wheel: (event: SceneryEvent<WheelEvent>) => {
-        const delta = event.domEvent?.deltaY ?? 0;
-        model.zoomBy(delta < 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
-        event.handle();
+        if (event.domEvent) {
+          model.zoomBy(wheelZoomFactor(event.domEvent));
+          event.handle();
+        }
       },
     };
   }
@@ -419,7 +437,7 @@ export class MoleculeViewerNode extends Node {
           case "enter":
           case "space":
             if (this.atomCursor >= 0 && model.displayState?.isDisplayed(this.atomCursor)) {
-              model.pickAtom(this.atomCursor);
+              this.pickAtom(this.atomCursor);
             }
             break;
           default:
@@ -450,10 +468,51 @@ export class MoleculeViewerNode extends Node {
     this.model.hoveredAtomProperty.value = null;
   }
 
+  /** Picks an atom and announces the outcome, which is otherwise only drawn. */
+  private pickAtom(index: number): void {
+    const { model } = this;
+    const structure = model.structure;
+    if (!structure) {
+      return;
+    }
+    const strings = StringManager.getInstance();
+    const a11y = strings.getCommonA11yStrings();
+    const info = strings.getInfoStrings();
+    const atom = formatAtomDescription(structure, index);
+    const wasPending = model.pendingPicksProperty.value.includes(index);
+    model.pickAtom(index);
+    const pending = model.pendingPicksProperty.value;
+    const mode = model.pickingModeProperty.value;
+    if (wasPending) {
+      this.addAccessibleResponse(StringUtils.fillIn(a11y.alreadyPickedStringProperty.value, { atom }));
+    } else if (mode === PickingMode.SELECT) {
+      const pattern = model.displayState?.selected[index]
+        ? a11y.atomSelectedStringProperty
+        : a11y.atomDeselectedStringProperty;
+      const count = model.displayState?.selectedCount() ?? 0;
+      this.addAccessibleResponse(StringUtils.fillIn(pattern.value, { atom, count }));
+    } else if (mode === PickingMode.CENTER) {
+      this.addAccessibleResponse(StringUtils.fillIn(a11y.centeredOnStringProperty.value, { atom }));
+    } else if (mode === PickingMode.IDENTIFY) {
+      this.addAccessibleResponse(`${atom}, ${formatPosition(model.currentPositions(), index)}`);
+    } else if (pending.length > 0) {
+      // The last pick completes the measurement, which measurementsLink announces.
+      const needed = NEEDED_PICKS[mode] ?? 0;
+      const progress = StringUtils.fillIn(info.picksStringProperty.value, { count: pending.length, needed });
+      this.addAccessibleResponse(`${atom}. ${progress}`);
+    }
+  }
+
+  /** Moves the tooltip to where the last paint put its atom; zoom, pan, frames and vibration all move it. */
+  public step(): void {
+    if (this.canvasNode.consumePainted()) {
+      this.updateTooltip();
+    }
+  }
+
   private updateTooltip(): void {
     const index = this.model.hoveredAtomProperty.value;
     const structure = this.model.structure;
-    // Repaint first so the projection used to place the tooltip is current.
     const position = index === null ? null : this.canvasNode.moleculeRenderer.screenPosition(index);
     if (index === null || !structure || !position) {
       this.tooltip.visible = false;
@@ -479,7 +538,6 @@ export class MoleculeViewerNode extends Node {
     this.model.structureProperty.unlink(this.structureLink);
     this.model.measurementsProperty.unlink(this.measurementsLink);
     this.model.hoveredAtomProperty.unlink(this.tooltipLink);
-    this.model.rotationProperty.unlink(this.tooltipLink);
     this.currentAtomStringProperty.dispose();
     this.currentAtomDescriptionProperty.dispose();
     this.keyboardListener.dispose();

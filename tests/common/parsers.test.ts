@@ -37,6 +37,32 @@ describe("MOL parser", () => {
   });
 });
 
+describe("MOL edge cases", () => {
+  const mol = (title: string, bondType = 1) =>
+    [
+      title,
+      "     RDKit          3D",
+      "",
+      "  2  1  0  0  0  0  0  0  0  0999 V2000",
+      "    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0",
+      "    1.5000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0",
+      `  1  2  ${bondType}  0`,
+      "M  END",
+    ].join("\n");
+
+  it("falls back to the file name for a blank title, in every record", () => {
+    const s = parseStructure(`${mol("")}\n$$$$\n${mol("")}\n$$$$\n`, "ethane.sdf");
+    expect(s.title).toBe("ethane");
+    expect(s.frames.map((f) => f.comment)).toEqual(["", ""]);
+    expect(parseStructure(`${mol("One")}\r\n$$$$\r\n${mol("Two")}`, "e.sdf").frames[1]?.comment).toBe("Two");
+  });
+
+  it("draws query and coordination bonds single", () => {
+    const orders = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((type) => parseStructure(mol("x", type), "x.mol").bonds[0]?.order);
+    expect(orders).toEqual([1, 2, 3, 1.5, 1, 1, 1, 1, 1]);
+  });
+});
+
 describe("XYZ parser", () => {
   it("perceives bonds and reads vibration modes as frames", () => {
     const s = parseStructure(read("water-vibrations.xyz"), "water-vibrations.xyz");
@@ -89,6 +115,76 @@ describe("PDB parser", () => {
     expect(s.atoms.some((a) => a.secondaryStructure === SecondaryStructure.HELIX)).toBe(true);
     // DNA has no protein residues, so there is no secondary structure to report.
     expect(parseStructure(read("1bna.pdb"), "1bna.pdb").secondaryStructureSource).toBe(SecondaryStructureSource.NONE);
+  });
+});
+
+describe("PDB edge cases", () => {
+  type Row = { name: string; residue?: string; number?: string; x?: number; occupancy?: string; element?: string };
+  const atomLine = (
+    { name, residue = "LIG", number = "   1 ", x = 0, occupancy = "  1.00", element = "" }: Row,
+    i = 0,
+  ) =>
+    `HETATM${String(i + 1).padStart(5)} ${name} ${residue} A${number}   ${x.toFixed(3).padStart(8)}   0.000   0.000${occupancy}  0.00          ${element.padStart(2)}`;
+  const parse = (lines: string[]) => parseStructure(lines.join("\n"), "test.pdb");
+
+  it("reads elements from column alignment when the element columns are blank", () => {
+    const cases: [string, string, string][] = [
+      ["FE  ", "HEM", "Fe"],
+      [" NA ", "HEM", "N"],
+      ["NA  ", " NA", "Na"],
+      ["CL  ", " CL", "Cl"],
+      ["ZN  ", " ZN", "Zn"],
+      ["MG  ", " MG", "Mg"],
+      ["CA  ", " CA", "Ca"],
+      [" CA ", "ALA", "C"],
+      ["HG11", "VAL", "H"],
+      ["HO5'", " DC", "H"],
+      ["CAA1", "LIG", "C"],
+      ["SE  ", "MSE", "Se"],
+    ];
+    for (const [name, residue, symbol] of cases) {
+      expect([name, residue, parse([atomLine({ name, residue })]).atoms[0]?.element.symbol]).toEqual([
+        name,
+        residue,
+        symbol,
+      ]);
+    }
+  });
+
+  it("reads CONECT records from either end, once", () => {
+    const atoms = [0, 5, 10].map((x, i) => atomLine({ name: " C  ", x, element: "C" }, i));
+    const s = parse([...atoms, "CONECT    2    1    3", "CONECT    3    2"]);
+    expect(s.bonds.map(({ a, b }) => [a, b])).toEqual([
+      [0, 1],
+      [1, 2],
+    ]);
+  });
+
+  it("keeps an occupancy of zero and fills only a blank one", () => {
+    const s = parse(["  0.00", "      "].map((occupancy, i) => atomLine({ name: " C  ", x: 5 * i, occupancy }, i)));
+    expect(s.atoms.map((a) => a.occupancy)).toEqual([0, 1]);
+  });
+
+  it("separates residues that differ only by insertion code", () => {
+    const s = parse(["  52 ", "  52A"].map((number, i) => atomLine({ name: " C  ", x: 5 * i, number }, i)));
+    expect(s.residues).toHaveLength(2);
+    expect(s.atoms.map((a) => a.insertionCode)).toEqual(["", "A"]);
+  });
+
+  it("skips a model with other atoms, and says so", () => {
+    const model = (element: string) => ["MODEL ", atomLine({ name: ` ${element}  `, element }), "ENDMDL"];
+    const s = parse([...model("C"), ...model("N"), ...model("C")]);
+    expect(s.frames).toHaveLength(2);
+    expect(s.atoms[0]?.element.symbol).toBe("C");
+    expect(s.warnings).toEqual([{ key: "modelsSkipped", count: 1 }]);
+  });
+
+  it("ignores a malformed cell", () => {
+    const cell = "CRYST1   40.960   18.650   22.520  90.00  90.77  90.00 P 1 21 1      2";
+    const atom = atomLine({ name: " C  ", element: "C" });
+    expect(parse([cell, atom]).unitCell?.parameters.beta).toBe(90.77);
+    expect(parse([cell.replace("18.650", "  oops"), atom]).unitCell).toBeNull();
+    expect(parse([cell.replace("90.77", " 0.00"), atom]).unitCell).toBeNull();
   });
 });
 

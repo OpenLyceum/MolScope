@@ -43,6 +43,19 @@ describe("Jmol atom expressions", () => {
     expect(count("3:A")).toBeGreaterThan(0);
   });
 
+  it("splits a residue name from its number", () => {
+    const dna = parseStructure(readFileSync(join(DATA, "1bna.pdb"), "utf8"), "1bna.pdb");
+    const inDna = (expr: string) =>
+      evaluateSelection(expr, { ...context, structure: dna, frame: dna.frames[0]!, selected: new Uint8Array(1) });
+    // DC10 does not exist: residue 10 is DG, so DC11 is the cytidine to compare.
+    expect(inDna("DC11")).toEqual(inDna("[DC]11"));
+    expect(inDna("DC11").some((v) => v === 1)).toBe(true);
+    expect(inDna("DC10").some((v) => v === 1)).toBe(false);
+    expect(inDna("DG10:A.N1").reduce((a, b) => a + b, 0)).toBe(1);
+    expect(count("CYS3.SG")).toBe(1);
+    expect(() => count("XYZ12")).toThrow(SelectionSyntaxError);
+  });
+
   it("handles comparisons and boolean logic", () => {
     expect(count("atomno<=10")).toBe(10);
     expect(count("atomno<=10 and not carbon")).toBe(count("atomno<=10") - count("atomno<=10 and carbon"));

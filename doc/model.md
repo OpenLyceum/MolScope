@@ -29,8 +29,8 @@ list of bonds with orders, residues, and one or more frames of Cartesian coordin
 
 | Format | Read | Notes |
 |---|---|---|
-| PDB | ATOM/HETATM, HELIX/SHEET, CONECT, CRYST1, MODEL | First alternate location only; NMR ensembles become frames |
-| MOL/SDF (V2000) | atoms, bonds with orders, charges | Aromatic bonds (type 4) become order 1.5; compatible conformer records become frames |
+| PDB | ATOM/HETATM, HELIX/SHEET, CONECT, CRYST1, MODEL | First alternate location only; NMR ensembles become frames, and models listing other atoms are skipped with a warning |
+| MOL/SDF (V2000) | atoms, bonds with orders, charges | Aromatic bonds (type 4) become order 1.5, query and coordination types (5–9) single; compatible conformer records become frames |
 | XYZ | element, x, y, z [, vx, vy, vz] | Multi-frame trajectories; the optional triple is a vibration vector |
 | CIF | cell, symmetry operators, fractional sites | Packed into 1–4 cells per axis; `0.465(4)` reads as 0.465 |
 
@@ -50,10 +50,22 @@ Jmol's autobond rule: atoms *i*, *j* are bonded when
 with covalent radii from Cordero et al. (2008). A spatial hash with cells of 2·r_max + 0.45 Å keeps
 it linear in the atom count. Explicit MOL/CONECT bonds take precedence (they carry orders).
 
-In crystals (CIF), ionic contacts need two extra rules so the picture matches the chemistry:
-like atoms are never bonded when the crystal has several elements (Cs–Cs in CsCl lies inside the
-cut-off), and when anion formers (Pauling χ ≥ 2.5) are present, cation–cation contacts are skipped
-(Ca–Ti in perovskite). Pure metals keep their metal–metal bonds.
+In crystals (CIF), ions and metals sit inside that cut-off without being bonded, so extra rules apply:
+
+- in a crystal with several elements, metals do not bond to their own kind (Cs–Cs in CsCl);
+- when anion formers (Pauling χ ≥ 2.5) are present, metals do not bond to other cations (Ca–Ti in
+  perovskite);
+- like nonmetals, and two nonmetals that are both cations, use a 0.2 Å tolerance instead of 0.45 Å. That
+  keeps C–C in organic crystals and S–S in pyrite, but not Si–Si across an oxide;
+- metal–metal bonds reach only the first shell, 1.1 × the shortest contact between those elements. Iron
+  shows its 8 bcc neighbours and not the 6 that are 15 % farther away.
+
+### Elements from labels
+
+A CIF without `_atom_site_type_symbol` gives only labels. One in capitals such as `FE1` could be iron or
+fluorine; it is read as the two-letter element when `_atom_type_symbol` or `_chemical_formula_sum` lists
+that element, or when the first letter alone is no element (`ZN1`). In PDB files without element columns the
+alignment decides: `FE  ` starts in column 13 and is iron, ` CA ` starts in column 14 and is carbon.
 
 ### Secondary structure
 
@@ -66,9 +78,10 @@ says which source a protein's secondary structure came from (`Structure.secondar
 
 The cell matrix puts **a** along x and **b** in the xy plane (the PDB/CIF convention). Symmetry
 operators such as `-y,x-y,1/3+z` are parsed into a rotation and translation on fractional
-coordinates. `packCell` applies every operator, wraps into [0, 1), removes duplicates within 0.01
-(fractional), and replicates over the requested cells *including* sites on the far faces, so a
-1×1×1 rock-salt cell shows the familiar 27 ions.
+coordinates. `packCell` applies every operator, wraps into the cell, removes duplicates within 0.05 Å,
+and replicates over the requested cells *including* sites within 0.05 Å of the far faces, so a
+1×1×1 rock-salt cell shows the familiar 27 ions. Coordinates are never moved to a face. The info panel
+warns when operators could not be read, or when a file names a space group but lists none.
 
 The loaded `Structure.cellRange` retains all three packing dimensions. Its outline uses those
 dimensions, including asymmetric script requests. Cubic presets offer 1, 2 and 3 cells per axis;
@@ -104,21 +117,34 @@ of the structure is selected) reset the selection. Presets (the Style menu):
 
 Colour schemes: `cpk` (Jmol element colours), `chain` (Jmol chain palette), `structure` (helix
 magenta, sheet gold, nucleic violet), `temperature` (B-factor, blue–white–red), `amino` (RasMol
-residue colours), `group` (rainbow N→C along each chain), `formalCharge`.
+residue colours), `group` (rainbow along each chain, blue at the N-terminus or 5′ end to red at the C-terminus or 3′ end), `formalCharge`.
 
 ### Hydrogen bonds
 
-Without explicit hydrogens (most crystal structures), a donor/acceptor pair of N/O atoms
-2.5–3.5 Å apart, in different residues, not bonded and not sharing a bonded neighbour, is drawn as
-a hydrogen bond. Geometric and permissive: it shows helix i→i+4 and base-pair patterns but no
-angle criterion is applied. A note under the Hydrogen bonds checkbox says so while it is on.
+A hydrogen bond joins an N/O donor and an N/O acceptor 2.5–3.5 Å apart that are not bonded and do not
+share a bonded neighbour.
+
+- **With hydrogens in the file**, the donor must have one with H···A ≤ 2.5 Å and D–H···A ≥ 110°. A planar
+  three-coordinate N does not accept.
+- **Without them** (most crystal structures), donors and acceptors come from residue and atom names, or from
+  the number of neighbours and the C–O length in ligands. For a nitrogen with two neighbours (backbone N–H,
+  ring N–H) the hydrogen is placed opposite their bisector, 1.01 Å away, and tested as above. For –OH and
+  –NH₂ only the distance counts. Backbone atoms of adjacent residues, and stacked neighbours on one nucleic
+  strand, are left out.
+
+Caffeine therefore shows none, crambin shows mostly helix i→i+4 bonds, and B-DNA (1BNA) shows its 32
+Watson–Crick bonds plus a few close diagonal contacts. A note under the checkbox says the result is an estimate.
 
 ### Coordination polyhedra
 
 Around atoms less electronegative than all their bonded neighbours, with 4–12 neighbours, the
 convex hull of the neighbours is drawn. When several cation types qualify, only those with the
-smallest coordination number are shown (TiO₆, not CaO₁₂, in perovskite); cations cut by the edge of
-the packed block are skipped.
+smallest coordination number are shown (TiO₆, not CaO₁₂, in perovskite).
+
+Cations at the edge of the packed block have lost neighbours. Each site's true coordination number is
+counted in a block padded by the longest bond (`Coordination.ts`), and only atoms with all of those
+neighbours are drawn. One cell of rock salt, fluorite, quartz, zinc blende, wurtzite or CsCl holds no
+complete shell, so a note suggests 2×2×2.
 
 ### Vibrations and animation
 
@@ -163,14 +189,15 @@ the newer console state. Commands within one active script still execute in orde
 
 MolScope implements a subset. Not supported: surfaces and isosurfaces, `dots`, the full `set`
 vocabulary, `define`, variables and flow control, `write`, model kit editing, minimisation, PDB
-biological assemblies, mmCIF, and Jmol's DSSP. Integer `spacefill n` uses RasMol units
-(n/250 Å) as Jmol does.
+biological assemblies, mmCIF, and Jmol's DSSP. Integer `spacefill n` and `wireframe n` use RasMol units
+(n/250 Å) as Jmol does; write a decimal point for ångströms. Arguments a command does not understand are
+errors, never ignored.
 
 ### Other limits
 
 - Bonds, secondary structure and hydrogen bonds are perceived from geometry with fixed distance
   windows (above), so unusual geometries can gain or lose a bond; explicit file bonds win.
-- Hydrogen bonds have no angle criterion, and polyhedra are drawn by an electronegativity rule,
+- Hydrogen bonds from –OH and –NH₂ groups without explicit hydrogens are judged by distance alone, and polyhedra are drawn by an electronegativity rule,
   not from bond-valence analysis.
 - Vibration amplitudes are illustrative (see *Vibrations and animation*).
 - Library small-molecule geometries are PubChem's computed 3D conformers, not experimental

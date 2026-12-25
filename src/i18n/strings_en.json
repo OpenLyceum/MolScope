@@ -41,7 +41,16 @@
   },
   "parseErrors": {
     "invalidCoordinates": "The file contains missing or invalid coordinates or vibration vectors.",
-    "incompatibleFrames": "The records describe different molecules. Open each molecule in a separate file."
+    "incompatibleFrames": "The records describe different molecules. Open each molecule in a separate file.",
+    "empty": "The file contains no atoms.",
+    "unknownFormat": "The format was not recognized. Use a PDB, MOL/SDF, XYZ or CIF file.",
+    "molV3000": "This MOL file uses the V3000 format. Save it as V2000 instead.",
+    "molCounts": "The counts line of the MOL file could not be read.",
+    "xyzCount": "The XYZ file does not start with a number of atoms.",
+    "xyzRow": "An atom line in the XYZ file is incomplete, or there are fewer atoms than announced.",
+    "cifCell": "The CIF file has missing or invalid unit-cell lengths or angles.",
+    "cifSites": "The CIF file has no fractional atom coordinates.",
+    "invalidPdbId": "A PDB code is a digit followed by three letters or digits, such as 1CRN."
   },
   "groups": {
     "basics": "Small molecules",
@@ -111,9 +120,14 @@
     "loading": "Loading…",
     "loadError": "Could not load: {{reason}}",
     "noStructure": "No structure loaded",
-    "hydrogenBondsEstimate": "Estimated from N/O distances of {{min}}–{{max}} Å; hydrogens and angles are not checked",
+    "hydrogenBondsEstimate": "Estimated: N/O donors and acceptors {{min}}–{{max}} Å apart; angles are checked only where the hydrogen position is known",
     "secondaryStructureFromFile": "Secondary structure from the file's HELIX/SHEET records",
-    "secondaryStructureEstimated": "Secondary structure estimated from Cα spacing (approximate)"
+    "secondaryStructureEstimated": "Secondary structure estimated from Cα spacing (approximate)",
+    "symmetrySkipped": "Unreadable symmetry operators skipped: {{count}}. Atoms may be missing.",
+    "symmetryMissing": "The file lists no symmetry operators, so only the asymmetric unit is shown.",
+    "modelsSkipped": "Models skipped because their atoms differ from the first: {{count}}",
+    "polyhedraNeedMoreCells": "No complete polyhedron fits in this block. Try 2×2×2 cells.",
+    "polyhedraNone": "This structure has no coordination polyhedra to show."
   },
   "units": {
     "angstroms": "{{value}} Å",
@@ -228,7 +242,15 @@
       "currentAtom": "Current atom: {{description}}",
       "measurementAdded": "Measured {{value}}",
       "details": "{{title}}: {{atoms}} atoms, {{style}} style, colored by {{scheme}}.",
-      "detailsNone": "No structure is loaded."
+      "detailsNone": "No structure is loaded.",
+      "measurementList": "Measurements: {{list}}",
+      "recentOutput": "Recent script output: {{text}}",
+      "scrollOutputUp": "Scroll script output up",
+      "scrollOutputDown": "Scroll script output down",
+      "atomSelected": "{{atom}} added, {{count}} selected",
+      "atomDeselected": "{{atom}} removed, {{count}} selected",
+      "centeredOn": "Centered on {{atom}}",
+      "alreadyPicked": "{{atom}} is already picked. Pick a different atom."
     },
     "molecules": {
       "screenSummary": {

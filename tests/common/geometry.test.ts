@@ -45,7 +45,8 @@ describe("UnitCell", () => {
   });
 
   it("packs a simple cubic site onto all eight corners", () => {
-    const packed = packCell([{ fractional: [0, 0, 0], data: 1 }], [], [1, 1, 1]);
+    const cell = new UnitCell({ a: 3, b: 3, c: 3, alpha: 90, beta: 90, gamma: 90 });
+    const packed = packCell([{ fractional: [0, 0, 0], data: 1 }], [], [1, 1, 1], cell);
     expect(packed).toHaveLength(8);
   });
 });

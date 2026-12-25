@@ -151,7 +151,90 @@ describe("ScriptEngine", () => {
   });
 });
 
+describe("ScriptEngine argument checking", () => {
+  let model: ViewerModel;
+  beforeEach(async () => {
+    model = makeModel();
+    await model.loadEntry("caffeine");
+  });
+  const isBad = async (script: string) => {
+    const [message] = await model.runScript(script);
+    return message?.key === ScriptMessageKey.BAD_ARGUMENT;
+  };
+
+  it("reads integer sizes as RasMol units and decimals as ångströms", async () => {
+    const state = model.displayState!;
+    await model.runScript("wireframe 40; spacefill 40");
+    expect(state.bondRadius[0]).toBeCloseTo(0.16);
+    expect(state.atomRadius[0]).toBeCloseTo(0.16);
+    await model.runScript("wireframe 0.2; spacefill 0.5");
+    expect(state.bondRadius[0]).toBeCloseTo(0.2);
+    expect(state.atomRadius[0]).toBeCloseTo(0.5);
+  });
+
+  it.each([
+    "wireframe banana",
+    "wireframe -5",
+    "spacefill -20%",
+    "cartoon banana",
+    "rotate",
+    "rotate x",
+    "hbonds banana",
+    "axes calculate",
+    "set halos banana",
+    "frame",
+    "frame 0",
+    "frame 99",
+    "measure (atomno=1 (atomno=2)",
+    "color constructor",
+    "style constructor",
+  ])("rejects %s without changing anything", async (script) => {
+    const { colors, atomRadius, bondRadius } = model.displayState!;
+    const before = [[...colors], [...atomRadius], [...bondRadius]];
+    expect(await isBad(script)).toBe(true);
+    expect([[...colors], [...atomRadius], [...bondRadius]]).toEqual(before);
+    expect(model.selectionHalosProperty.value).toBe(false);
+    expect(model.hydrogenBondsProperty.value).toBe(false);
+    expect(model.styleProperty.value).toBe(DisplayStyle.BALL_AND_STICK);
+  });
+
+  it("rejects selection properties inherited from Object", async () => {
+    const messages = await model.runScript("select constructor=1");
+    expect(messages[0]?.key).toBe(ScriptMessageKey.BAD_SELECTION);
+  });
+
+  it("keeps the spin rate after spin 0, and reads spin 1 as a rate", async () => {
+    await model.runScript("spin 0; spin on");
+    expect(model.spinRateProperty.value).toBe(30);
+    await model.runScript("spin 1");
+    expect(model.spinRateProperty.value).toBe(1);
+  });
+
+  it("measures between nested expressions", async () => {
+    const messages = await model.runScript("measure (within(0.1, atomno=1) and not hydrogen)(atomno=2)");
+    expect(messages[0]?.key).toBe(ScriptMessageKey.MEASURED);
+    expect(model.measurementsProperty.value[0]?.atoms).toEqual([0, 1]);
+  });
+
+  it("goes to a valid frame", async () => {
+    await model.runScript("load ethane-rotation; frame 36");
+    expect(model.frameIndexProperty.value).toBe(35);
+  });
+});
+
 describe("ViewerModel picking", () => {
+  it("ignores an atom already picked for the same torsion", async () => {
+    const model = makeModel();
+    await model.loadEntry("caffeine");
+    model.pickingModeProperty.value = "torsion";
+    for (const atom of [0, 1, 0, 2]) {
+      model.pickAtom(atom);
+    }
+    expect(model.pendingPicksProperty.value).toEqual([0, 1, 2]);
+    model.pickAtom(3);
+    expect(model.measurementsProperty.value).toEqual([{ atoms: [0, 1, 2, 3] }]);
+  });
+
   it("builds measurements from successive picks", async () => {
     const model = makeModel();
     await model.loadEntry("water");

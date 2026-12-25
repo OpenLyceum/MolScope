@@ -62,6 +62,9 @@ const BACKBONE_NAMES = new Set([
   "O3'",
 ]);
 
+/** The part of an atom spec after the residue name: num-num:chain.name, any part optional. */
+const ATOM_SPEC_TAIL = /^(?:(-?\d+)(?:-(-?\d+))?)?(?::([A-Za-z0-9*]))?(?:\.([A-Za-z0-9'*]+))?$/;
+
 const COMPARISON_OPERATORS = ["<=", ">=", "!=", "==", "=", "<", ">"];
 
 function tokenize(text: string): string[] {
@@ -232,7 +235,7 @@ class SelectionParser {
       atomname: (a) => a.name.toLowerCase(),
       name: (a) => a.name.toLowerCase(),
     };
-    const stringGetter = stringProperty[property];
+    const stringGetter = Object.hasOwn(stringProperty, property) ? stringProperty[property] : undefined;
     if (stringGetter) {
       const value = rawValue.toLowerCase();
       const equal = op === "=" || op === "==";
@@ -257,9 +260,9 @@ class SelectionParser {
       y: (_a, i) => positions[3 * i + 1] ?? 0,
       z: (_a, i) => positions[3 * i + 2] ?? 0,
     };
-    const getter = numericProperty[property];
+    const getter = Object.hasOwn(numericProperty, property) ? numericProperty[property] : undefined;
     const value = Number(rawValue);
-    if (!(getter && Number.isFinite(value))) {
+    if (!(getter && rawValue !== "" && Number.isFinite(value))) {
       throw new SelectionSyntaxError(property);
     }
     const compare: Record<string, (v: number) => boolean> = {
@@ -350,28 +353,37 @@ class SelectionParser {
     return null;
   }
 
+  /**
+   * Splits a leading bare residue name off a token. "DC10" is residue DC number 10, not a residue "DC1", so
+   * names present in the structure win over standard ones, and longer names over shorter.
+   */
+  private splitBareName(token: string): { name: string; rest: string } | null {
+    const present = new Set(this.context.structure.residues.map((r) => r.name.toUpperCase()));
+    const candidates = [3, 2, 1]
+      .map((length) => ({ name: token.slice(0, length).toUpperCase(), rest: token.slice(length) }))
+      .filter(
+        ({ name, rest }, i) => name.length === 3 - i && /^[A-Z][A-Z0-9]*$/.test(name) && ATOM_SPEC_TAIL.test(rest),
+      );
+    return (
+      candidates.find(({ name }) => present.has(name)) ??
+      candidates.find(({ name }) => AMINO_ACIDS.has(name) || NUCLEOTIDES.has(name)) ??
+      null
+    );
+  }
+
   /** Jmol atom spec: [RES]num-num:chain.name, any part optional. */
   private atomSpec(token: string): Predicate {
-    const re =
-      /^(?:\[([A-Za-z0-9]+)\]|([A-Za-z][A-Za-z0-9]{0,2})|\*)?(?:(-?\d+)(?:-(-?\d+))?)?(?::([A-Za-z0-9*]))?(?:\.([A-Za-z0-9'*]+))?$/;
-    const match = re.exec(token);
-    const knownResidueNames = new Set(this.context.structure.residues.map((r) => r.name.toUpperCase()));
-    const bareName = match?.[2]?.toUpperCase();
-    if (
-      !match ||
-      token === "" ||
-      (bareName !== undefined &&
-        !AMINO_ACIDS.has(bareName) &&
-        !NUCLEOTIDES.has(bareName) &&
-        !knownResidueNames.has(bareName))
-    ) {
+    const bracketed = /^\[([A-Za-z0-9]+)\](.*)$/.exec(token);
+    const bare = /^[A-Za-z]/.test(token) ? this.splitBareName(token) : null;
+    const residueName = bracketed?.[1]?.toUpperCase() ?? bare?.name;
+    const match = ATOM_SPEC_TAIL.exec(bracketed?.[2] ?? bare?.rest ?? token.replace(/^\*/, ""));
+    if (!match || token === "") {
       throw new SelectionSyntaxError(token);
     }
-    const residueName = (match[1] ?? match[2])?.toUpperCase();
-    const start = match[3] === undefined ? null : Number(match[3]);
-    const end = match[4] === undefined ? start : Number(match[4]);
-    const chain = match[5]?.toUpperCase();
-    const atomName = match[6]?.toUpperCase();
+    const start = match[1] === undefined ? null : Number(match[1]);
+    const end = match[2] === undefined ? start : Number(match[2]);
+    const chain = match[3]?.toUpperCase();
+    const atomName = match[4]?.toUpperCase();
     const atoms = this.atoms;
     return (i) => {
       const atom = atoms[i];

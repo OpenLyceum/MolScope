@@ -145,17 +145,34 @@ export function isElementSymbol(symbol: string): boolean {
   return BY_SYMBOL.has(symbol.trim().toUpperCase());
 }
 
+/** H, He, B–Ne, Si–Ar, Ge–Kr, Sb–Xe, At and Rn: nonmetals and metalloids, which bond covalently to their own kind. */
+const NONMETAL_RANGES = [
+  [1, 2],
+  [5, 10],
+  [14, 18],
+  [32, 36],
+  [51, 54],
+  [85, 86],
+] as const;
+
+export function isMetal(element: ElementData): boolean {
+  const z = element.number;
+  return z > 0 && !NONMETAL_RANGES.some(([first, last]) => z >= first && z <= last);
+}
+
 /**
- * Best-effort element from an atom label such as "Si1", "O2-", "CA" (with a residue hint) or "Fe3+".
- * Tries the two leading letters, then the first one.
+ * Best-effort element from an atom label such as "Si1", "O2-", "FE1" or "Fe3+".
+ *
+ * A two-letter symbol is taken when its second letter is lowercase. An all-capitals label is ambiguous
+ * ("CA1" is calcium or an alpha carbon), so there it needs support: the file declares that element
+ * (`declared`), or the first letter alone is no element ("ZN1", "MG2").
  */
-export function elementFromLabel(label: string): ElementData {
-  const letters = label.replace(/[^A-Za-z]/g, "");
-  if (letters.length >= 2) {
-    const two = BY_SYMBOL.get(letters.slice(0, 2).toUpperCase());
-    if (two && letters[1] === letters[1]?.toLowerCase()) {
-      return two;
-    }
+export function elementFromLabel(label: string, declared: ReadonlySet<ElementData> = new Set()): ElementData {
+  const letters = /[A-Za-z]+/.exec(label)?.[0] ?? "";
+  const one = BY_SYMBOL.get(letters.slice(0, 1).toUpperCase());
+  const two = letters.length >= 2 ? BY_SYMBOL.get(letters.slice(0, 2).toUpperCase()) : undefined;
+  if (two && (letters[1] !== letters[1]?.toUpperCase() || declared.has(two) || !one)) {
+    return two;
   }
-  return BY_SYMBOL.get(letters.slice(0, 1).toUpperCase()) ?? UNKNOWN_ELEMENT;
+  return one ?? UNKNOWN_ELEMENT;
 }

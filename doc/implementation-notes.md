@@ -64,7 +64,8 @@ The painter's algorithm is approximate where large primitives interpenetrate (a 
 a big sphere); Jmol's z-buffer is exact. The trims at sphere surfaces hide most of it.
 
 The last projection is kept for picking (`pick(x, y)` returns the front-most atom whose disc
-contains the point, with a 6 px minimum so wireframe atoms stay clickable).
+contains the point, with a 6 px minimum so wireframe atoms stay clickable). The tooltip uses it too, so
+`MoleculeViewerNode.step()` moves the tooltip on the frame after each paint.
 
 ### Cartoons
 
@@ -95,6 +96,22 @@ The text field is a real `<input>` in a scenery `DOM` node (`allowInput: true`),
 IME and screen readers behave natively. Key events stop propagating so the sim's global hotkeys
 don't fire while typing. Up/down walk a 50-command history.
 
+`ConsoleOutputNode` keeps one fixed-size `RichText` per stored line in a clipped, scrolling list, so long
+messages never shrink the text. New output scrolls to the end.
+
+## Accessible output
+
+Canvas and `RichText` content is invisible to screen readers, so each has a text counterpart:
+
+- **Paragraphs** (`accessibleParagraph`): title, details, hint, pick, measurements, load errors and the latest
+  console messages. Empty text must be `null`: scenery cannot place an empty paragraph.
+- **Announcements** (`addAccessibleResponse`), one owner per event so nothing is said twice: the viewer says
+  atoms, picks and measurements; the console says script messages except `measured` and `loadFailed`; the info
+  panel says failed loads and warnings.
+
+Text built in a listener must depend on every string Property it reads, not one representative: they
+change one at a time when the language changes.
+
 ## Data loading
 
 Library files are imported with `import.meta.glob("./data/*", { query: "?raw" })`, so Vite emits
@@ -108,13 +125,15 @@ a successful load or an error shown to the user.
 
 `Structure.cellRange` is the actual three-axis packing state used by the renderer. The scalar
 `cellRangeProperty` is only the cubic preset (1–3, or 0 for Custom). Installing a structure syncs
-that preset under a guard against recursive loads. Imported CIF text is retained for later
+that preset under a guard against recursive loads, and so does a failed or cancelled load, since the
+structure on screen has not changed. The structure menus re-sync the same way. Imported CIF text is retained for later
 repacking. Custom-row Properties are disposed after the radio controls that observe them.
 
 All parsers reject nonfinite positions/vibration vectors before bonding or display updates;
 `setStructure` checks the invariant again for direct callers. Frame compatibility compares
 ordered atom identities/charges and canonical bond keys (independent of bond endpoint order).
-Translated errors are formatted in the view, while parsers retain machine-readable reasons.
+Translated errors are formatted in the view, while parsers retain machine-readable reasons. The reasons
+are a union (`ParseErrorReason`), so one without a `parseErrors` string fails type checking.
 
 The info panel observes vibration time and enable state as well as frame changes. Keyboard
 cursor navigation only announces displayed candidates; Enter/Space revalidates visibility so a
@@ -130,7 +149,9 @@ gotcha in `AGENTS.md`. Screen views live for the whole sim and are not disposed.
 - Vitest: `tests/common/parsers.test.ts` (the four formats, crystal bonding and polyhedra),
   `tests/common/selection.test.ts` (Jmol atom expressions), `tests/common/geometry.test.ts`
   (measurements, `Rotation3`, unit cells), `tests/common/script-engine.test.ts` (commands and
-  picking), and `tests/common/review-regressions.test.ts` (multi-frame compatibility, coordinate
+  picking), `tests/common/chemistry.test.ts` (elements, coordination, polyhedra, hydrogen bonds and
+  vibration momentum of the library, plus CIF rules), `tests/common/view.test.ts` (menus, notes and
+  accessible text), and `tests/common/review-regressions.test.ts` (multi-frame compatibility, coordinate
   validation keeping the active structure, asymmetric packing, superseded scripts).
 - `tests/memory-leak.test.ts` covers `MoleculeViewerNode`, `StructureInfoPanel`,
   `ScriptConsoleNode` and `ViewerControlPanel` (in its molecule and crystal configurations).
@@ -139,5 +160,7 @@ gotcha in `AGENTS.md`. Screen views live for the whole sim and are not disposed.
   console script with its later commands and output; packing controls and the cell outline match
   asymmetric scripts and imported CIFs; bad imports keep the loaded molecule and show translated
   errors in every locale.
+- `tests/browser/viewer-feedback.spec.ts` (Chromium): language changes at run time, announcements, tooltip
+  position, wheel zoom, menus after a cancelled load, and console scrolling.
 - The fuzz test is what catches pointer listeners left attached after a touch release (see
   *Input*).

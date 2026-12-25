@@ -41,7 +41,16 @@
   },
   "parseErrors": {
     "invalidCoordinates": "El archivo contiene coordenadas o vectores de vibración ausentes o no válidos.",
-    "incompatibleFrames": "Los registros describen moléculas diferentes. Abre cada molécula en un archivo separado."
+    "incompatibleFrames": "Los registros describen moléculas diferentes. Abre cada molécula en un archivo separado.",
+    "empty": "El archivo no contiene ningún átomo.",
+    "unknownFormat": "Formato no reconocido. Use un archivo PDB, MOL/SDF, XYZ o CIF.",
+    "molV3000": "Este archivo MOL usa el formato V3000. Guárdelo como V2000.",
+    "molCounts": "No se puede leer la línea de recuento del archivo MOL.",
+    "xyzCount": "El archivo XYZ no empieza con un número de átomos.",
+    "xyzRow": "Una línea de átomo del archivo XYZ está incompleta, o hay menos átomos de los anunciados.",
+    "cifCell": "Las longitudes o los ángulos de la celda faltan o no son válidos en el archivo CIF.",
+    "cifSites": "El archivo CIF no contiene coordenadas atómicas fraccionarias.",
+    "invalidPdbId": "Un código PDB es un dígito seguido de tres letras o dígitos, como 1CRN."
   },
   "groups": {
     "basics": "Moléculas pequeñas",
@@ -111,9 +120,14 @@
     "loading": "Cargando…",
     "loadError": "No se pudo cargar: {{reason}}",
     "noStructure": "Ninguna estructura cargada",
-    "hydrogenBondsEstimate": "Estimados a partir de distancias N/O de {{min}}–{{max}} Å; no se comprueban hidrógenos ni ángulos",
+    "hydrogenBondsEstimate": "Estimados: donantes y aceptores N/O separados {{min}}–{{max}} Å; los ángulos solo se comprueban si se conoce la posición del hidrógeno",
     "secondaryStructureFromFile": "Estructura secundaria de los registros HELIX/SHEET del archivo",
-    "secondaryStructureEstimated": "Estructura secundaria estimada a partir del espaciado de los Cα (aproximada)"
+    "secondaryStructureEstimated": "Estructura secundaria estimada a partir del espaciado de los Cα (aproximada)",
+    "symmetrySkipped": "Operadores de simetría ilegibles omitidos: {{count}}. Pueden faltar átomos.",
+    "symmetryMissing": "El archivo no incluye operadores de simetría, así que solo se muestra la unidad asimétrica.",
+    "modelsSkipped": "Modelos omitidos porque sus átomos difieren del primero: {{count}}",
+    "polyhedraNeedMoreCells": "Ningún poliedro completo cabe en este bloque. Pruebe con 2×2×2 celdas.",
+    "polyhedraNone": "Esta estructura no tiene poliedros de coordinación que mostrar."
   },
   "units": {
     "angstroms": "{{value}} Å",
@@ -228,7 +242,15 @@
       "currentAtom": "Átomo actual: {{description}}",
       "measurementAdded": "Medida: {{value}}",
       "details": "{{title}}: {{atoms}} átomos, estilo {{style}}, color por {{scheme}}.",
-      "detailsNone": "No hay ninguna estructura cargada."
+      "detailsNone": "No hay ninguna estructura cargada.",
+      "measurementList": "Medidas: {{list}}",
+      "recentOutput": "Resultados recientes del script: {{text}}",
+      "scrollOutputUp": "Desplazar los resultados hacia arriba",
+      "scrollOutputDown": "Desplazar los resultados hacia abajo",
+      "atomSelected": "{{atom}} añadido, {{count}} seleccionados",
+      "atomDeselected": "{{atom}} quitado, {{count}} seleccionados",
+      "centeredOn": "Vista centrada en {{atom}}",
+      "alreadyPicked": "{{atom}} ya está elegido. Elija otro átomo."
     },
     "molecules": {
       "screenSummary": {

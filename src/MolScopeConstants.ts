@@ -88,6 +88,10 @@ export const BOND_PERCEPTION_SETTINGS = {
   MIN_BOND_DISTANCE: 0.4,
   /** Pauling electronegativity at or above which an element counts as an anion former (S, N, O, halogens…). */
   ANION_ELECTRONEGATIVITY: 2.5,
+  /** Crystal mode: extra reach for bonds between like nonmetals (S–S, Si–Si), Å; rejects ion contacts. */
+  LIKE_NONMETAL_TOLERANCE: 0.2,
+  /** Crystal mode: metal–metal bonds reach this multiple of the shortest contact (dimensionless; bcc's second shell is 1.155). */
+  METAL_SHELL_RATIO: 1.1,
 } as const;
 
 /** Settings for common/model/CartoonGeometry.ts. */
@@ -122,6 +126,16 @@ export const HYDROGEN_BONDS_SETTINGS = {
   HBOND_MIN_DISTANCE: 2.5,
   /** Hbond max distance (Å). */
   HBOND_MAX_DISTANCE: 3.5,
+  /** Longest H···acceptor distance when the file has hydrogens (Å). */
+  HYDROGEN_ACCEPTOR_MAX_DISTANCE: 2.5,
+  /** Smallest donor–H···acceptor angle when the file has hydrogens (degrees). */
+  MIN_HYDROGEN_ANGLE: 110,
+  /** N–H bond length for hydrogens placed on a planar nitrogen (Å). */
+  NITROGEN_HYDROGEN_LENGTH: 1.01,
+  /** C–O distance separating a carbonyl (about 1.22) from a hydroxyl (about 1.43) without bond orders (Å). */
+  HYDROXYL_MIN_CO_DISTANCE: 1.3,
+  /** Sum of the three bond angles at N above which it is planar, so its lone pair is delocalised (degrees). */
+  PLANAR_NITROGEN_ANGLE_SUM: 350,
 } as const;
 
 /** Settings for common/model/Polyhedra.ts. */
@@ -134,8 +148,8 @@ export const POLYHEDRA_SETTINGS = {
 
 /** Settings for common/model/UnitCell.ts. */
 export const UNIT_CELL_SETTINGS = {
-  /** Fractional-coordinate tolerance for deduplication and cell-face inclusion. */
-  FRACTIONAL_TOLERANCE: 0.01,
+  /** Distance under which packed atoms are duplicates, or count as lying on a cell face (Å). */
+  POSITION_TOLERANCE: 0.05,
 } as const;
 
 /** Settings for common/model/ViewerModel.ts. */
@@ -214,6 +228,10 @@ export const MOLECULE_VIEWER_NODE_SETTINGS = {
   CLICK_SLOP: 4,
   /** Zoom factor per wheel notch / key press. */
   ZOOM_STEP: 1.15,
+  /** Wheel travel of one mouse-wheel notch (px); also the most one event may zoom by. */
+  WHEEL_NOTCH: 100,
+  /** Pixels per wheel line, for browsers that report lines (three lines make a notch). */
+  WHEEL_LINE_HEIGHT: 100 / 3,
   /** Label font size (px). */
   LABEL_FONT_SIZE: 12,
   /** Tooltip font size (px). */
@@ -229,12 +247,18 @@ export const SCRIPT_CONSOLE_NODE_SETTINGS = {
   CONTENT_ITEM_1_SPACING: 8, // px
   CONSOLE_HEADING_MAX_WIDTH: 60, // px
 
-  /** Output lines visible at once. */
-  VISIBLE_LINES: 4,
+  /** Latest messages repeated in the output's accessible paragraph. */
+  ACCESSIBLE_MESSAGES: 4,
   /** Commands remembered for the up/down history. */
   HISTORY_SIZE: 50,
-  /** Output max height (px). */
-  OUTPUT_MAX_HEIGHT: 64,
+  /** Height of the scrolling output area (px). */
+  OUTPUT_HEIGHT: 56,
+  /** Spacing between output messages (px). */
+  OUTPUT_SPACING: 2,
+  /** Distance scrolled per button press (px). */
+  SCROLL_STEP: 42,
+  /** Width reserved for the scroll buttons (px). */
+  SCROLL_BUTTON_WIDTH: 24,
   /** Content spacing (px). */
   CONTENT_SPACING: 4,
   /** Constructor y margin (px). */
@@ -326,12 +350,6 @@ export const POLYHEDRA_NUMERICS = {
   FACE_COPLANAR_TOLERANCE: 1e-3,
 } as const;
 
-/** Settings for common/model/UnitCell.ts; units are documented per value. */
-export const UNIT_CELL_NUMERICS = {
-  /** Tolerance for snapping a wrapped fractional coordinate to zero (dimensionless). */
-  WRAPPED_COORDINATE_TOLERANCE: 1e-9,
-} as const;
-
 /** Settings for common/model/StructureBuilder.ts; units are documented per value. */
 export const STRUCTURE_BUILDER_SETTINGS = {
   /** Minimum Cα(i)–Cα(i+3) separation for a helical assignment (Å). */
@@ -364,6 +382,8 @@ export const DISPLAY_RADIUS_DEFAULTS = {
 export const SCRIPT_ENGINE_SETTINGS = {
   /** Zoom multiplier for the default zoom-out command (dimensionless). */
   ZOOM_OUT_FACTOR: 0.8,
+  /** RasMol length units per ångström: integer `spacefill` / `wireframe` sizes are 1/250 Å. */
+  RASMOL_UNITS_PER_ANGSTROM: 250,
   /** Maximum repeat count along a crystal packing axis (cells). */
   MAX_CELL_PACKING: 4,
 } as const;

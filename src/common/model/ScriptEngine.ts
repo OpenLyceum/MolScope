@@ -15,6 +15,8 @@ import { SCRIPT_ENGINE_SETTINGS } from "../../MolScopeConstants.js";
  *   hbonds|unitcell|axes|polyhedra|vibration|animation [on|off]
  *   frame [<n>|next|prev] | set <perspective|halos|hydrogens|picking> <value> | echo <text> | help
  *
+ * Integer sizes are RasMol units of 1/250 Å, as in Jmol; sizes with a decimal point are Å.
+ *
  * The engine knows nothing about Scenery: it drives a {@link ScriptTarget} and
  * reports {@link ScriptMessage}s whose text the view localises.
  */
@@ -27,7 +29,6 @@ import type { DisplayState, DisplayStyleValue } from "./DisplayState.js";
 import { DisplayStyle, WIREFRAME_LINE } from "./DisplayState.js";
 import type { Vec3 } from "./Geometry.js";
 
-/** @internal Exported for unit tests; not part of the application API. */
 export const ScriptMessageKey = {
   SELECTED: "selected",
   LOADED: "loaded",
@@ -98,9 +99,13 @@ export const PickingMode = {
 } as const;
 export type PickingModeValue = (typeof PickingMode)[keyof typeof PickingMode];
 
+/** How many atoms each measuring mode needs. */
+export const NEEDED_PICKS: Partial<Record<PickingModeValue, number>> = { distance: 2, angle: 3, torsion: 4 };
+
 /** What the engine needs from the viewer. Implemented by ViewerModel. */
 export type ScriptTarget = {
   readonly displayState: DisplayState | null;
+  readonly frameCount: number;
   selectionContext(): SelectionContext | null;
   /** Throws on failure (network, parse); the engine reports it. */
   load(request: LoadRequest, fromScript?: boolean): Promise<{ title: string; atomCount: number }>;
@@ -124,8 +129,70 @@ export type ScriptTarget = {
   findLibraryEntry(name: string): string | null;
 };
 
-const ON_WORDS = new Set(["on", "true", "yes", "1"]);
-const OFF_WORDS = new Set(["off", "false", "no", "0", "none"]);
+const ON_WORDS = new Set(["on", "true", "yes"]);
+const OFF_WORDS = new Set(["off", "false", "no", "none"]);
+
+/** Reads an on/off argument, where nothing means on. Null when it is neither. */
+function parseSwitch(text: string): boolean | null {
+  if (text === "" || text === "1" || ON_WORDS.has(text)) {
+    return true;
+  }
+  return text === "0" || OFF_WORDS.has(text) ? false : null;
+}
+
+/** Reads a finite number; null for an empty or malformed argument, which Number() would read as 0 or NaN. */
+function parseNumber(text: string): number | null {
+  return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(text) ? Number(text) : null;
+}
+
+type Size = { readonly percent: number } | { readonly angstroms: number };
+
+/** Reads a radius as Jmol does: "n%", a decimal in Å, or an integer in RasMol units of 1/250 Å. */
+function parseSize(text: string): Size | null {
+  const isPercent = text.endsWith("%");
+  const value = parseNumber(isPercent ? text.slice(0, -1) : text);
+  if (value === null || value < 0) {
+    return null;
+  }
+  if (isPercent) {
+    return { percent: value };
+  }
+  return { angstroms: text.includes(".") ? value : value / SCRIPT_ENGINE_SETTINGS.RASMOL_UNITS_PER_ANGSTROM };
+}
+
+/** Splits on spaces, keeping balanced parentheses together. Null when they do not balance. */
+function splitExpressions(text: string): string[] | null {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = "";
+  const flush = () => {
+    if (current !== "") {
+      parts.push(current);
+    }
+    current = "";
+  };
+  for (const ch of text) {
+    if (depth === 0 && (ch === "(" || /\s/.test(ch))) {
+      flush();
+    }
+    if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth--;
+    }
+    if (depth < 0) {
+      return null;
+    }
+    if (depth > 0 || !/\s/.test(ch)) {
+      current += ch;
+    }
+    if (ch === ")" && depth === 0) {
+      flush();
+    }
+  }
+  flush();
+  return depth === 0 ? parts : null;
+}
 
 const STYLE_NAMES: Record<string, DisplayStyleValue> = {
   wireframe: DisplayStyle.WIREFRAME,
@@ -274,8 +341,8 @@ export class ScriptEngine {
 
     const toggle = this.toggleFor(verb);
     if (toggle) {
-      this.target.setToggle(toggle, first === "" || ON_WORDS.has(first) || first === "calculate");
-      return [];
+      // Jmol's `hbonds calculate` is the only extra argument.
+      return this.setSwitch(toggle, toggle === ToggleOption.HBONDS && first === "calculate" ? "on" : first);
     }
 
     const state = this.target.displayState;
@@ -287,6 +354,15 @@ export class ScriptEngine {
     }
 
     return this.executeStructureCommand(verb, rest, args, first, head, state, context);
+  }
+
+  private setSwitch(option: ToggleOptionValue, argument: string): ScriptMessage[] {
+    const on = parseSwitch(argument);
+    if (on === null) {
+      return [badArgument(argument)];
+    }
+    this.target.setToggle(option, on);
+    return [];
   }
 
   /** View / camera commands that do not need a loaded structure. Returns null if `verb` is not one of them. */
@@ -371,19 +447,23 @@ export class ScriptEngine {
     } else if (OFF_WORDS.has(first)) {
       this.target.setSpin(false);
     } else {
-      const rate = Number(first);
-      if (!Number.isFinite(rate)) {
+      const rate = parseNumber(first);
+      if (rate === null) {
         return [badArgument(first)];
       }
-      this.target.setSpin(rate !== 0, rate);
+      if (rate === 0) {
+        this.target.setSpin(false);
+      } else {
+        this.target.setSpin(true, rate);
+      }
     }
     return [];
   }
 
   private cmdRotate(args: readonly string[], first: string): ScriptMessage[] {
     const axisName = ["x", "y", "z"].includes(first) ? first : "y";
-    const degrees = Number(["x", "y", "z"].includes(first) ? args[1] : first);
-    if (!Number.isFinite(degrees)) {
+    const degrees = parseNumber((["x", "y", "z"].includes(first) ? args[1] : first) ?? "");
+    if (degrees === null) {
       return [badArgument(args.join(" "))];
     }
     const axis: Vec3 = axisName === "x" ? [1, 0, 0] : axisName === "y" ? [0, 1, 0] : [0, 0, 1];
@@ -399,8 +479,8 @@ export class ScriptEngine {
     } else if (first === "" || ON_WORDS.has(first)) {
       this.target.setZoomPercent(100);
     } else {
-      const percent = Number(first.replace("%", ""));
-      if (!Number.isFinite(percent) || percent <= 0) {
+      const percent = parseNumber(first.replace(/%$/, ""));
+      if (percent === null || percent <= 0) {
         return [badArgument(first)];
       }
       this.target.setZoomPercent(percent);
@@ -413,8 +493,12 @@ export class ScriptEngine {
       this.target.setFrame(first);
       return [];
     }
-    const n = Number(first);
-    if (!Number.isInteger(n)) {
+    const count = this.target.frameCount;
+    if (count === 0) {
+      return [{ key: ScriptMessageKey.NO_STRUCTURE, isError: true, args: {} }];
+    }
+    const n = parseNumber(first);
+    if (n === null || !Number.isInteger(n) || n < 1 || n > count) {
       return [badArgument(first)];
     }
     this.target.setFrame(n - 1);
@@ -447,17 +531,24 @@ export class ScriptEngine {
   }
 
   private cmdWireframe(state: DisplayState, first: string): ScriptMessage[] {
-    const value = ON_WORDS.has(first) || first === "" ? WIREFRAME_LINE : OFF_WORDS.has(first) ? 0 : Number(first);
-    if (!Number.isFinite(value)) {
-      return [badArgument(first)];
+    if (first === "" || ON_WORDS.has(first)) {
+      state.setBondRadius(WIREFRAME_LINE);
+    } else if (OFF_WORDS.has(first)) {
+      state.setBondRadius(0);
+    } else {
+      const size = parseSize(first);
+      if (!(size && "angstroms" in size)) {
+        return [badArgument(first)];
+      }
+      state.setBondRadius(size.angstroms);
     }
-    state.setBondRadius(value);
     this.target.displayChanged();
     return [];
   }
 
   private cmdStyle(first: string): ScriptMessage[] {
-    const style = STYLE_NAMES[first.replace(/[-_\s&]/g, "")];
+    const name = first.replace(/[-_\s&]/g, "");
+    const style = Object.hasOwn(STYLE_NAMES, name) ? STYLE_NAMES[name] : undefined;
     if (!style) {
       return [badArgument(first)];
     }
@@ -467,7 +558,11 @@ export class ScriptEngine {
 
   private cmdPolymer(state: DisplayState, verb: string, first: string): ScriptMessage[] {
     const kind = verb === "trace" ? "trace" : verb === "backbone" ? "backbone" : "cartoon";
-    state.setPolymer(kind, !OFF_WORDS.has(first));
+    const on = parseSwitch(first);
+    if (on === null) {
+      return [badArgument(first)];
+    }
+    state.setPolymer(kind, on);
     this.target.displayChanged();
     return [];
   }
@@ -525,19 +620,16 @@ export class ScriptEngine {
       state.setAtomRadius(100, true);
     } else if (OFF_WORDS.has(arg)) {
       state.setAtomRadius(0, false);
-    } else if (arg.endsWith("%")) {
-      const percent = Number(arg.slice(0, -1));
-      if (!Number.isFinite(percent)) {
-        return [badArgument(arg)];
-      }
-      state.setAtomRadius(percent, true);
     } else {
-      const value = Number(arg);
-      if (!Number.isFinite(value)) {
+      const size = parseSize(arg);
+      if (!size) {
         return [badArgument(arg)];
       }
-      // Jmol: integers are RasMol units of 1/250 Å; decimals are Å.
-      state.setAtomRadius(arg.includes(".") ? value : value / 250, false);
+      if ("percent" in size) {
+        state.setAtomRadius(size.percent, true);
+      } else {
+        state.setAtomRadius(size.angstroms, false);
+      }
     }
     this.target.displayChanged();
     return [];
@@ -575,7 +667,10 @@ export class ScriptEngine {
     }
     // Each argument is an atom serial number or a parenthesised expression naming one atom.
     const joined = args.join(" ");
-    const parts = joined.match(/\([^)]*\)|\S+/g) ?? [];
+    const parts = splitExpressions(joined);
+    if (!parts) {
+      return [badArgument(joined)];
+    }
     const indices: number[] = [];
     for (const part of parts) {
       const expression = part.startsWith("(") ? part.slice(1, -1) : `atomno=${part}`;
@@ -597,20 +692,16 @@ export class ScriptEngine {
 
   private set(args: readonly string[]): ScriptMessage[] {
     const [name = "", value = ""] = args;
-    const on = !OFF_WORDS.has(value);
     switch (name) {
       case "perspectivedepth":
       case "perspective":
-        this.target.setToggle(ToggleOption.PERSPECTIVE, on);
-        return [];
+        return this.setSwitch(ToggleOption.PERSPECTIVE, value);
       case "selectionhalos":
       case "halos":
-        this.target.setToggle(ToggleOption.HALOS, on);
-        return [];
+        return this.setSwitch(ToggleOption.HALOS, value);
       case "showhydrogens":
       case "hydrogens":
-        this.target.setToggle(ToggleOption.HYDROGENS, on);
-        return [];
+        return this.setSwitch(ToggleOption.HYDROGENS, value);
       case "picking": {
         const mode = Object.values(PickingMode).find((m) => m === value) ?? (value === "ident" ? "identify" : null);
         if (!mode) {

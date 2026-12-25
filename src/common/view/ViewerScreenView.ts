@@ -73,9 +73,8 @@ export class ViewerScreenView extends ScreenView {
     const handleFile = (text: string, fileName: string) => {
       try {
         model.loadText(text, fileName);
-      } catch (error) {
-        model.loadErrorProperty.value = error instanceof Error ? error.message : String(error);
-        model.loadStateProperty.value = "error";
+      } catch {
+        // The model has recorded the reason, which the info panel shows and announces.
       }
     };
 
@@ -115,6 +114,10 @@ export class ViewerScreenView extends ScreenView {
 
     // First structure for this screen.
     model.loadEntry(model.options.defaultEntryId).catch(() => undefined);
+  }
+
+  public override step(): void {
+    this.viewerNode.step();
   }
 
   public reset(): void {

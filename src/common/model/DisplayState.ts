@@ -278,7 +278,7 @@ function formatLabel(structure: Structure, index: number, format: string): strin
       case "n":
         return atom.residueName;
       case "r":
-        return atom.residueNumber ? String(atom.residueNumber) : "";
+        return atom.residueNumber ? `${atom.residueNumber}${atom.insertionCode}` : "";
       case "c":
         return atom.chain;
       case "b":

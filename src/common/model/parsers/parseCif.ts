@@ -8,13 +8,14 @@
  * read as 0.465. Only the first data block is used.
  */
 
+import { cationCoordinationBySite } from "../Coordination.js";
 import type { ElementData } from "../Elements.js";
 import { elementForSymbol, elementFromLabel, isElementSymbol } from "../Elements.js";
 import type { Vec3 } from "../Geometry.js";
-import type { Atom, Structure } from "../Structure.js";
+import type { Atom, Structure, StructureWarning } from "../Structure.js";
 import { buildStructure } from "../StructureBuilder.js";
 import type { CellSite, SymmetryOperator } from "../UnitCell.js";
-import { packCell, parseSymmetryOperator, UnitCell } from "../UnitCell.js";
+import { isValidCell, packCell, parseSymmetryOperator, UnitCell } from "../UnitCell.js";
 import { makeAtom, StructureParseError } from "./makeAtom.js";
 
 type CifBlock = {
@@ -163,6 +164,47 @@ function findLoop(block: CifBlock, tag: string) {
 
 type SiteData = { readonly element: ElementData; readonly label: string; readonly occupancy: number };
 
+/** All values of a tag, whether the file writes it as a loop column or a single item. */
+function tagValues(block: CifBlock, tag: string): string[] {
+  const loop = findLoop(block, tag);
+  if (loop) {
+    const column = loop.tags.indexOf(tag);
+    return loop.rows.map((row) => row[column] ?? "");
+  }
+  const item = block.items.get(tag);
+  return item === undefined || item === "?" || item === "." ? [] : [item];
+}
+
+/** Elements the file names outside its site labels, which settle labels such as "FE1". */
+function declaredElements(block: CifBlock): Set<ElementData> {
+  const symbols = [...tagValues(block, "_atom_type_symbol"), ...tagValues(block, "_chemical_formula_sum")].flatMap(
+    (text) => text.match(/[A-Za-z]+/g) ?? [],
+  );
+  return new Set(symbols.filter(isElementSymbol).map(elementForSymbol));
+}
+
+/** Symmetry operators, with a warning when some are unreadable or the file names a space group but lists none. */
+function readSymmetry(
+  block: CifBlock,
+  spaceGroup: string,
+): { operators: SymmetryOperator[]; warnings: StructureWarning[] } {
+  const texts =
+    ["_symmetry_equiv_pos_as_xyz", "_space_group_symop_operation_xyz"]
+      .map((tag) => tagValues(block, tag))
+      .find((values) => values.length > 0) ?? [];
+  const operators = texts.map(parseSymmetryOperator).filter((op) => op !== null);
+  const skipped = texts.length - operators.length;
+  if (skipped > 0) {
+    return { operators, warnings: [{ key: "symmetrySkipped", count: skipped }] };
+  }
+  const groupNumber = cifNumber(
+    block.items.get("_space_group_it_number") ?? block.items.get("_symmetry_int_tables_number"),
+  );
+  const name = spaceGroup.replace(/\s/g, "").toUpperCase();
+  const needsSymmetry = groupNumber > 1 || !["", "?", ".", "P1"].includes(name);
+  return { operators, warnings: texts.length === 0 && needsSymmetry ? [{ key: "symmetryMissing" }] : [] };
+}
+
 export function parseCif(text: string, fallbackTitle: string, range: Vec3 = [1, 1, 1]): Structure {
   const block = readCif(text);
   const num = (tag: string) => cifNumber(block.items.get(tag));
@@ -174,25 +216,15 @@ export function parseCif(text: string, fallbackTitle: string, range: Vec3 = [1, 
     beta: num("_cell_angle_beta"),
     gamma: num("_cell_angle_gamma"),
   };
-  if (!Object.values(parameters).every((v) => Number.isFinite(v) && v > 0)) {
+  if (!isValidCell(parameters)) {
     throw new StructureParseError("cifCell");
   }
   const spaceGroup =
     block.items.get("_symmetry_space_group_name_h-m") ?? block.items.get("_space_group_name_h-m_alt") ?? "";
   const cell = new UnitCell(parameters, spaceGroup);
 
-  const operators: SymmetryOperator[] = [];
-  const symTag = ["_symmetry_equiv_pos_as_xyz", "_space_group_symop_operation_xyz"].find((t) => findLoop(block, t));
-  if (symTag) {
-    const loop = findLoop(block, symTag);
-    const column = loop?.tags.indexOf(symTag) ?? -1;
-    for (const row of loop?.rows ?? []) {
-      const op = parseSymmetryOperator(row[column] ?? "");
-      if (op) {
-        operators.push(op);
-      }
-    }
-  }
+  const { operators, warnings } = readSymmetry(block, spaceGroup);
+  const declared = declaredElements(block);
 
   const siteLoop = findLoop(block, "_atom_site_fract_x");
   if (!siteLoop) {
@@ -211,7 +243,7 @@ export function parseCif(text: string, fallbackTitle: string, range: Vec3 = [1, 
   for (const row of siteLoop.rows) {
     const label = row[cLabel] ?? row[cType] ?? "X";
     const typeSymbol = (row[cType] ?? "").replace(/[\d+-]+$/, "");
-    const element = isElementSymbol(typeSymbol) ? elementForSymbol(typeSymbol) : elementFromLabel(label);
+    const element = isElementSymbol(typeSymbol) ? elementForSymbol(typeSymbol) : elementFromLabel(label, declared);
     const occupancy = cOcc >= 0 ? cifNumber(row[cOcc]) : 1;
     const fractional: Vec3 = [cifNumber(row[cx]), cifNumber(row[cy]), cifNumber(row[cz])];
     if (!fractional.every(Number.isFinite)) {
@@ -223,16 +255,17 @@ export function parseCif(text: string, fallbackTitle: string, range: Vec3 = [1, 
     });
   }
 
-  const packed = packCell(sites, operators, range);
+  const packed = packCell(sites, operators, range, cell);
+  const toAtom = (data: SiteData, index: number) =>
+    makeAtom({ element: data.element, serial: index + 1, name: data.label, occupancy: data.occupancy });
   const atoms: Atom[] = [];
   const positions = new Float64Array(3 * packed.length);
   packed.forEach((site, i) => {
     const p = cell.toCartesian(site.fractional);
     positions.set(p, 3 * i);
-    atoms.push(
-      makeAtom({ element: site.data.element, serial: i + 1, name: site.data.label, occupancy: site.data.occupancy }),
-    );
+    atoms.push(toAtom(site.data, i));
   });
+  const coordination = cationCoordinationBySite(sites, operators, cell, toAtom);
 
   const mineral = block.items.get("_chemical_name_mineral");
   const common = block.items.get("_chemical_name_common");
@@ -245,6 +278,8 @@ export function parseCif(text: string, fallbackTitle: string, range: Vec3 = [1, 
     frames: [{ comment: title, positions, vibrations: null }],
     unitCell: cell,
     cellRange: range,
-    skipLikePairs: true,
+    crystal: true,
+    cationCoordination: Int32Array.from(packed, (site) => coordination.get(site.data) ?? 0),
+    warnings,
   });
 }

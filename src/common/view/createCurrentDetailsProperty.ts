@@ -24,6 +24,10 @@ export function createCurrentDetailsProperty(model: ViewerModel): TReadOnlyPrope
       model.colorSchemeProperty,
       a11y.detailsStringProperty,
       a11y.detailsNoneStringProperty,
+      // Every name the pattern can take, so none lags behind a change of language.
+      ...Object.values(styles),
+      ...Object.values(schemes),
+      ...Object.values(strings.getLibraryNameStrings()),
     ],
     () => {
       const structure = model.structureProperty.value;

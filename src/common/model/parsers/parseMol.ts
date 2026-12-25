@@ -16,6 +16,9 @@ import { makeAtom, parseCoordinate, StructureParseError } from "./makeAtom.js";
 /** V2000 charge codes: 1 = +3, 2 = +2, 3 = +1, 5 = −1, 6 = −2, 7 = −3. */
 const CHARGE_CODES: Record<string, number> = { "1": 3, "2": 2, "3": 1, "5": -1, "6": -2, "7": -3 };
 
+/** The header is title, program and comment, then the counts line. The title is often blank. */
+const TITLE_LINES_ABOVE_COUNTS = 3;
+
 type MolRecordParts = {
   readonly atoms: Atom[];
   readonly bonds: Bond[];
@@ -53,6 +56,11 @@ function readAtomBlock(
   return { positions, symbols, charges };
 }
 
+/** Types 1–3 are orders and 4 is aromatic; query (5–8) and coordination (9) bonds are drawn single. */
+function bondOrder(type: number): number {
+  return type === 4 ? 1.5 : type === 2 || type === 3 ? type : 1;
+}
+
 function readBondBlock(lines: readonly string[], countsIndex: number, atomCount: number, bondCount: number): Bond[] {
   const recordBonds: Bond[] = [];
   for (let i = 0; i < bondCount; i++) {
@@ -61,14 +69,14 @@ function readBondBlock(lines: readonly string[], countsIndex: number, atomCount:
     const b = Number.parseInt(row.slice(3, 6), 10) - 1;
     const type = Number.parseInt(row.slice(6, 9), 10);
     if (a >= 0 && b >= 0 && a < atomCount && b < atomCount) {
-      recordBonds.push({ a, b, order: type === 4 ? 1.5 : Math.min(3, Math.max(1, type)) });
+      recordBonds.push({ a, b, order: bondOrder(type) });
     }
   }
   return recordBonds;
 }
 
 function parseMolRecord(record: string): MolRecordParts | null {
-  const lines = record.replace(/^\s*\n/, "").split(/\r?\n/);
+  const lines = record.split(/\r?\n/);
   const countsIndex = findCountsIndex(lines);
   if (countsIndex < 0) {
     return null;
@@ -85,11 +93,11 @@ function parseMolRecord(record: string): MolRecordParts | null {
     makeAtom({ element: elementForSymbol(symbol), serial: i + 1, formalCharge: charges[i] ?? 0 }),
   );
   const bonds = readBondBlock(lines, countsIndex, atomCount, bondCount);
-  return { atoms, bonds, positions, title: (lines[0] ?? "").trim() };
+  return { atoms, bonds, positions, title: (lines[countsIndex - TITLE_LINES_ABOVE_COUNTS] ?? "").trim() };
 }
 
 export function parseMol(text: string, fallbackTitle: string): Structure {
-  const records = text.split(/^\$\$\$\$\s*$/m).filter((r) => r.trim().length > 0);
+  const records = text.split(/^\$\$\$\$[ \t\r]*(?:\n|$)/m).filter((r) => r.trim().length > 0);
   let atoms: Atom[] = [];
   let bonds: Bond[] = [];
   let title = "";

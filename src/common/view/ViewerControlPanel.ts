@@ -29,7 +29,8 @@ import { LabelMode, type LabelModeValue } from "../model/DisplayState.js";
 import { HBOND_MAX_DISTANCE, HBOND_MIN_DISTANCE } from "../model/HydrogenBonds.js";
 import type { LibraryGroupValue } from "../model/library/StructureLibrary.js";
 import { libraryEntry, libraryGroups } from "../model/library/StructureLibrary.js";
-import { CUSTOM_ENTRY_ID, type ViewerModel } from "../model/ViewerModel.js";
+import { hasPolyhedronCenters } from "../model/Polyhedra.js";
+import { CUSTOM_ENTRY_ID, LoadState, type LoadStateValue, type ViewerModel } from "../model/ViewerModel.js";
 import {
   CONTROL_FONT,
   type ComboChoice,
@@ -98,8 +99,11 @@ export class ViewerControlPanel extends MolScopePanel {
       return { group, localProperty, combo, ids: new Set(entries.map((e) => e.id)) };
     });
     const syncCombos = (id: string) => {
+      const isCustom = id === CUSTOM_ENTRY_ID;
       for (const g of groupCombos) {
         g.localProperty.value = g.ids.has(id) ? id : CUSTOM_ENTRY_ID;
+        // "(opened file)" describes a structure from elsewhere; it is not something to choose.
+        g.combo.setItemVisible(CUSTOM_ENTRY_ID, isCustom);
       }
       const entry = libraryEntry(id);
       if (entry && groups.includes(entry.group)) {
@@ -107,7 +111,17 @@ export class ViewerControlPanel extends MolScopePanel {
       }
     };
     model.entryIdProperty.link(syncCombos);
-    disposers.push(() => model.entryIdProperty.unlink(syncCombos));
+    // A failed or cancelled load leaves the entry unchanged, so put the menus back to it.
+    const syncAfterLoad = (state: LoadStateValue) => {
+      if (state !== LoadState.LOADING) {
+        syncCombos(model.entryIdProperty.value);
+      }
+    };
+    model.loadStateProperty.lazyLink(syncAfterLoad);
+    disposers.push(() => {
+      model.entryIdProperty.unlink(syncCombos);
+      model.loadStateProperty.unlink(syncAfterLoad);
+    });
     const updateGroupVisibility = (group: LibraryGroupValue) => {
       for (const g of groupCombos) {
         g.combo.visible = g.group === group;
@@ -260,13 +274,40 @@ export class ViewerControlPanel extends MolScopePanel {
           accessibleName: controls.cellsStringProperty,
         },
       );
-      ownedProperties.push(customPackingProperty, packingLabelProperty);
+      // A block can be too small to hold any complete shell; say so rather than draw nothing.
+      const polyhedraNoteProperty = new DerivedProperty(
+        [
+          model.polyhedraProperty,
+          model.structureProperty,
+          info.polyhedraNeedMoreCellsStringProperty,
+          info.polyhedraNoneStringProperty,
+        ],
+        (show, structure, needMoreCells, none) => {
+          if (!(show && structure) || model.polyhedra().length > 0) {
+            return "";
+          }
+          return hasPolyhedronCenters(structure) ? needMoreCells : none;
+        },
+      );
+      const polyhedraNote = new RichText(polyhedraNoteProperty, {
+        font: SMALL_FONT,
+        fill: MolScopeColors.mutedTextColorProperty,
+        lineWrap: inner,
+      });
+      const showPolyhedraNote = (note: string) => {
+        polyhedraNote.visible = note !== "";
+        // Scenery cannot place an empty paragraph.
+        polyhedraNote.accessibleParagraph = note || null;
+      };
+      polyhedraNoteProperty.link(showPolyhedraNote);
+      ownedProperties.push(customPackingProperty, packingLabelProperty, polyhedraNoteProperty);
       toggles.push(
         pairRow(
           checkbox(model.unitCellProperty, controls.unitCellStringProperty, column - 24),
           checkbox(model.polyhedraProperty, controls.polyhedraStringProperty, column - 24),
           column,
         ),
+        polyhedraNote,
         new VBox({
           align: "left",
           spacing: VIEWER_CONTROL_PANEL_SETTINGS.CONSTRUCTOR_SPACING,

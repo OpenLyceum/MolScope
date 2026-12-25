@@ -126,7 +126,7 @@ const NAMED_COLORS: Record<string, number> = {
  */
 export function parseColor(text: string): number | null {
   const t = text.trim().toLowerCase();
-  if (t in NAMED_COLORS) {
+  if (Object.hasOwn(NAMED_COLORS, t)) {
     return NAMED_COLORS[t] ?? null;
   }
   const hex = /^(?:#|\[x)([0-9a-f]{6})\]?$/.exec(t);
@@ -190,7 +190,8 @@ export function applyColorScheme(
       maxB = Math.max(maxB, atom.bFactor);
     }
   }
-  // Rainbow position of each residue along its chain, for `group`.
+  // Rainbow position of each residue along its chain, for `group`: as in Jmol, blue (1) at the
+  // N-terminus or 5′ end and red (0) at the C-terminus or 3′ end.
   const groupFraction = new Float64Array(structure.residues.length);
   if (scheme === ColorScheme.GROUP) {
     const byChain = new Map<string, number[]>();
@@ -203,7 +204,7 @@ export function applyColorScheme(
     });
     for (const list of byChain.values()) {
       list.forEach((residueIndex, k) => {
-        groupFraction[residueIndex] = list.length > 1 ? k / (list.length - 1) : 0;
+        groupFraction[residueIndex] = list.length > 1 ? 1 - k / (list.length - 1) : 1;
       });
     }
   }

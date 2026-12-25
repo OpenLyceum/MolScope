@@ -4,22 +4,22 @@ import { SCRIPT_CONSOLE_NODE_SETTINGS } from "../../MolScopeConstants.js";
  *
  * Jmol's script console, docked under the viewer: a text field (a real DOM
  * <input>, so typing, paste and IME work natively) with command history on the
- * up/down arrows, and the last few lines of output, errors in red.
+ * up/down arrows, above the scrolling output ({@link ConsoleOutputNode}).
  */
 
 import { Multilink } from "scenerystack/axon";
 import type { Bounds2 } from "scenerystack/dot";
-import { DOM, HBox, RichText, VBox } from "scenerystack/scenery";
+import { DOM, HBox, VBox } from "scenerystack/scenery";
 import { StringManager } from "../../i18n/StringManager.js";
 import MolScopeColors from "../../MolScopeColors.js";
 import { MolScopePanel } from "../MolScopePanel.js";
-import type { ViewerModel } from "../model/ViewerModel.js";
-import { CONTROL_FONT, heading, pushButton, SMALL_FONT } from "./ControlFactory.js";
+import { ScriptMessageKey } from "../model/ScriptEngine.js";
+import type { ConsoleLine, ViewerModel } from "../model/ViewerModel.js";
+import { ConsoleOutputNode } from "./ConsoleOutputNode.js";
+import { CONTROL_FONT, heading, pushButton } from "./ControlFactory.js";
 import { disposeSubtree } from "./disposeSubtree.js";
 import { formatScriptMessage } from "./formatters.js";
 
-/** Output lines visible at once. */
-const VISIBLE_LINES: number = SCRIPT_CONSOLE_NODE_SETTINGS.VISIBLE_LINES;
 /** Commands remembered for the up/down history. */
 const HISTORY_SIZE: number = SCRIPT_CONSOLE_NODE_SETTINGS.HISTORY_SIZE;
 
@@ -105,12 +105,7 @@ export class ScriptConsoleNode extends MolScopePanel {
     const runButton = pushButton(controls.runStringProperty, run);
     const inputWidth = inner - runButton.width - 70;
 
-    const output = new RichText("", {
-      font: SMALL_FONT,
-      lineWrap: inner,
-      leading: 2,
-      maxHeight: SCRIPT_CONSOLE_NODE_SETTINGS.OUTPUT_MAX_HEIGHT,
-    });
+    const output = new ConsoleOutputNode(model.consoleLinesProperty, inner);
 
     const styleMultilink = Multilink.multilink(
       [
@@ -138,26 +133,16 @@ export class ScriptConsoleNode extends MolScopePanel {
       },
     );
 
-    const outputMultilink = Multilink.multilink(
-      [
-        model.consoleLinesProperty,
-        MolScopeColors.consoleTextColorProperty,
-        MolScopeColors.consoleInputColorProperty,
-        MolScopeColors.consoleErrorColorProperty,
-      ],
-      (lines, textColor, inputColor, errorColor) => {
-        output.string = lines
-          .slice(-VISIBLE_LINES)
-          .map((line) => {
-            if (line.kind === "input") {
-              return `<span style="color:${inputColor.toCSS()}">$ ${escapeHtml(line.text)}</span>`;
-            }
-            const color = line.message.isError ? errorColor : textColor;
-            return `<span style="color:${color.toCSS()}">${escapeHtml(formatScriptMessage(line.message))}</span>`;
-          })
-          .join("<br>");
-      },
-    );
+    // Announce results as they arrive. The viewer announces new measurements and the info panel failed loads.
+    const announceNewMessages = (lines: readonly ConsoleLine[], previous: readonly ConsoleLine[] | null) => {
+      const seen = new Set(previous);
+      const texts = lines
+        .filter((line) => !seen.has(line))
+        .flatMap((line) => (line.kind === "message" ? [line.message] : []))
+        .filter(({ key }) => key !== ScriptMessageKey.MEASURED && key !== ScriptMessageKey.LOAD_FAILED)
+        .map(formatScriptMessage);
+      this.addAccessibleResponse(texts.join(" "));
+    };
 
     const content = new VBox({
       align: "left",
@@ -182,10 +167,11 @@ export class ScriptConsoleNode extends MolScopePanel {
       top: bounds.minY,
     });
     this.setValue = setValue;
+    model.consoleLinesProperty.lazyLink(announceNewMessages);
 
     this.disposeScriptConsoleNode = () => {
       styleMultilink.dispose();
-      outputMultilink.dispose();
+      model.consoleLinesProperty.unlink(announceNewMessages);
       disposeSubtree(content);
     };
   }
@@ -199,8 +185,4 @@ export class ScriptConsoleNode extends MolScopePanel {
     super.dispose();
     this.disposeScriptConsoleNode();
   }
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }

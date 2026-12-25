@@ -221,7 +221,8 @@ for (const { locale, mixed, invalid } of [
       { name: "bad.xyz", text: "2\nbad\nH nope 0 0\nH 0 0 1\n", error: invalid },
     ]) {
       await openText(page, name, text);
-      await expect(page.getByText(error)).toBeVisible();
+      // The panel draws the error across wrapped lines; its accessible paragraph holds the whole sentence.
+      await expect(page.locator("p.a11y-pdom-element", { hasText: error })).toHaveCount(1);
       const state = await page.evaluate(() => {
         const model = (window as unknown as SimulationWindow).phet.joist.sim.selectedScreenProperty.value.model;
         return {

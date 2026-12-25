@@ -1,4 +1,4 @@
-import { UNIT_CELL_NUMERICS, UNIT_CELL_SETTINGS } from "../../MolScopeConstants.js";
+import { UNIT_CELL_SETTINGS } from "../../MolScopeConstants.js";
 /**
  * UnitCell.ts
  *
@@ -9,6 +9,7 @@ import { UNIT_CELL_NUMERICS, UNIT_CELL_SETTINGS } from "../../MolScopeConstants.
  * the way Jmol's `load file {n m l}` does.
  */
 
+import { roundSymmetric } from "scenerystack/dot";
 import type { Vec3 } from "./Geometry.js";
 
 export type CellParameters = {
@@ -27,8 +28,19 @@ export type SymmetryOperator = {
   readonly translation: Vec3;
 };
 
-/** Fractional-coordinate tolerance for deduplication and cell-face inclusion. */
-const FRACTIONAL_TOLERANCE: number = UNIT_CELL_SETTINGS.FRACTIONAL_TOLERANCE;
+/** Distance under which packed atoms are duplicates, or count as lying on a cell face, Å. */
+const POSITION_TOLERANCE: number = UNIT_CELL_SETTINGS.POSITION_TOLERANCE;
+
+/** True when the lengths and angles describe a real, non-degenerate cell. */
+export function isValidCell({ a, b, c, alpha, beta, gamma }: CellParameters): boolean {
+  const isAngle = (angle: number) => angle > 0 && angle < 180;
+  if (!([a, b, c].every((v) => Number.isFinite(v) && v > 0) && [alpha, beta, gamma].every(isAngle))) {
+    return false;
+  }
+  const [ca, cb, cg] = [alpha, beta, gamma].map((angle) => Math.cos((angle * Math.PI) / 180)) as Vec3;
+  // The squared volume of the unit-edge cell; not positive when the three angles cannot meet.
+  return 1 - ca * ca - cb * cb - cg * cg + 2 * ca * cb * cg > 0;
+}
 
 export class UnitCell {
   public readonly parameters: CellParameters;
@@ -83,6 +95,12 @@ export class UnitCell {
       out.push(this.toCartesian([i & 1 ? range[0] : 0, i & 2 ? range[1] : 0, i & 4 ? range[2] : 0]));
     }
     return out;
+  }
+
+  /** Distances between opposite faces of the cell along a, b and c, Å. */
+  public planeSpacings(): Vec3 {
+    const [x, y, z] = [this.toFractional([1, 0, 0]), this.toFractional([0, 1, 0]), this.toFractional([0, 0, 1])];
+    return [0, 1, 2].map((k) => 1 / Math.hypot(x[k] ?? 0, y[k] ?? 0, z[k] ?? 0)) as Vec3;
   }
 
   /** Cell volume, Å³. */
@@ -200,40 +218,49 @@ export type CellSite<T> = {
 };
 
 /**
- * Applies every symmetry operator to every site, wraps into [0, 1), removes
- * duplicates, and replicates over `range` cells — including atoms that sit exactly
- * on the far faces, so a 1×1×1 NaCl cell shows all 27 sites like Jmol's `packed`.
+ * Applies every symmetry operator to every site, wraps into the cell, removes
+ * duplicates, and replicates over `range` cells — including atoms that sit on the
+ * far faces, so a 1×1×1 NaCl cell shows all 27 sites like Jmol's `packed`. Atoms are
+ * never moved: one just inside the far face keeps its place and gains an image at the near face.
  */
 export function packCell<T>(
   sites: readonly CellSite<T>[],
   operators: readonly SymmetryOperator[],
   range: Vec3,
+  cell: UnitCell,
 ): CellSite<T>[] {
   const identity: SymmetryOperator = {
     rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1],
     translation: [0, 0, 0],
   };
   const ops = operators.length > 0 ? operators : [identity];
-  const unique = collectUniqueSites(sites, ops);
+  const { a, b, c } = cell.parameters;
+  const faceTolerance: Vec3 = [POSITION_TOLERANCE / a, POSITION_TOLERANCE / b, POSITION_TOLERANCE / c];
+  const unique = collectUniqueSites(sites, ops, cell, faceTolerance);
   const packed: CellSite<T>[] = [];
   for (const site of unique) {
-    expandSiteOverRange(site, range, packed);
+    expandSiteOverRange(site, range, faceTolerance, packed);
   }
   return packed;
 }
 
-function collectUniqueSites<T>(sites: readonly CellSite<T>[], ops: readonly SymmetryOperator[]): CellSite<T>[] {
+function collectUniqueSites<T>(
+  sites: readonly CellSite<T>[],
+  ops: readonly SymmetryOperator[],
+  cell: UnitCell,
+  faceTolerance: Vec3,
+): CellSite<T>[] {
   const unique: CellSite<T>[] = [];
   for (const site of sites) {
     const local: Vec3[] = [];
     for (const op of ops) {
-      const f = applyOperator(op, site.fractional).map(wrap01) as Vec3;
-      if (!local.some((g) => fractionalClose(f, g))) {
+      const f = applyOperator(op, site.fractional).map((v, k) => wrapIntoCell(v, faceTolerance[k] ?? 0)) as Vec3;
+      if (!local.some((g) => isSamePosition(f, g, cell))) {
         local.push(f);
       }
     }
     for (const f of local) {
-      if (!unique.some((u) => fractionalClose(u.fractional, f))) {
+      if (!unique.some((u) => isSamePosition(u.fractional, f, cell))) {
         unique.push({ fractional: f, data: site.data });
       }
     }
@@ -241,16 +268,16 @@ function collectUniqueSites<T>(sites: readonly CellSite<T>[], ops: readonly Symm
   return unique;
 }
 
-function expandSiteOverRange<T>(site: CellSite<T>, range: Vec3, packed: CellSite<T>[]): void {
+function expandSiteOverRange<T>(site: CellSite<T>, range: Vec3, faceTolerance: Vec3, packed: CellSite<T>[]): void {
   const [fx, fy, fz] = site.fractional;
   for (let i = 0; i <= range[0]; i++) {
     for (let j = 0; j <= range[1]; j++) {
       for (let k = 0; k <= range[2]; k++) {
         const g: Vec3 = [fx + i, fy + j, fz + k];
         if (
-          g[0] <= range[0] + FRACTIONAL_TOLERANCE &&
-          g[1] <= range[1] + FRACTIONAL_TOLERANCE &&
-          g[2] <= range[2] + FRACTIONAL_TOLERANCE
+          g[0] <= range[0] + faceTolerance[0] &&
+          g[1] <= range[1] + faceTolerance[1] &&
+          g[2] <= range[2] + faceTolerance[2]
         ) {
           packed.push({ fractional: g, data: site.data });
         }
@@ -259,22 +286,17 @@ function expandSiteOverRange<T>(site: CellSite<T>, range: Vec3, packed: CellSite
   }
 }
 
-function wrap01(v: number): number {
-  let w = v - Math.floor(v);
-  if (w > 1 - FRACTIONAL_TOLERANCE) {
-    w = 0;
-  }
-  return Math.abs(w) < UNIT_CELL_NUMERICS.WRAPPED_COORDINATE_TOLERANCE ? 0 : w;
+/** Wraps into [0, 1), except that a value within tolerance of 1 becomes slightly negative instead of being moved to 0. */
+function wrapIntoCell(value: number, tolerance: number): number {
+  const wrapped = value - Math.floor(value);
+  return wrapped >= 1 - tolerance ? wrapped - 1 : wrapped;
 }
 
-/** Fractional points equal modulo lattice translations. */
-function fractionalClose(a: Vec3, b: Vec3): boolean {
-  for (let i = 0; i < 3; i++) {
-    let d = Math.abs((a[i] ?? 0) - (b[i] ?? 0));
-    d = Math.min(d, 1 - d);
-    if (d > FRACTIONAL_TOLERANCE) {
-      return false;
-    }
-  }
-  return true;
+/** Points closer than the position tolerance, modulo lattice translations. */
+function isSamePosition(a: Vec3, b: Vec3, cell: UnitCell): boolean {
+  const offset = a.map((v, k) => {
+    const d = v - (b[k] ?? 0);
+    return d - roundSymmetric(d);
+  }) as Vec3;
+  return Math.hypot(...cell.toCartesian(offset)) <= POSITION_TOLERANCE;
 }

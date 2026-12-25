@@ -10,10 +10,11 @@ import { POLYHEDRA_NUMERICS, POLYHEDRA_SETTINGS } from "../../MolScopeConstants.
  * When several cations qualify, only those with the smallest coordination number are
  * kept (TiO₆ rather than CaO₁₂ in perovskite).
  *
- * Cations on the edge of the packed block have an incomplete shell; only polyhedra
- * with the full (most common) coordination number for their element are kept.
+ * Cations at the edge of the packed block have an incomplete shell and are skipped: an atom is
+ * drawn only when it has as many neighbours here as its site has in the infinite crystal.
  */
 
+import { isCationCenter } from "./Coordination.js";
 import type { Structure } from "./Structure.js";
 
 export type Polyhedron = {
@@ -25,59 +26,51 @@ export type Polyhedron = {
 const MIN_COORDINATION: number = POLYHEDRA_SETTINGS.MIN_COORDINATION;
 const MAX_COORDINATION: number = POLYHEDRA_SETTINGS.MAX_COORDINATION;
 
+const isDrawable = (coordination: number) => coordination >= MIN_COORDINATION && coordination <= MAX_COORDINATION;
+
+/** Neighbours each atom has once its shell is complete, for cation centres; 0 for every other atom. */
+function completeCoordination(structure: Structure, neighbors: readonly number[][]): ArrayLike<number> {
+  return (
+    structure.cationCoordination ??
+    neighbors.map((list, i) => (isCationCenter(structure.atoms, i, list) ? list.length : 0))
+  );
+}
+
+/** True when the crystal has cations that would show polyhedra in a large enough block. */
+export function hasPolyhedronCenters(structure: Structure): boolean {
+  return structure.cationCoordination?.some(isDrawable) ?? false;
+}
+
 export function findPolyhedra(structure: Structure, positions: Float64Array): Polyhedron[] {
   const neighbors: number[][] = structure.atoms.map(() => []);
   for (const bond of structure.bonds) {
     neighbors[bond.a]?.push(bond.b);
     neighbors[bond.b]?.push(bond.a);
   }
-  const candidates: number[] = [];
+  const complete = completeCoordination(structure, neighbors);
+
+  // Largest coordination number of each cation element.
+  const largest = new Map<number, number>();
   structure.atoms.forEach((atom, i) => {
-    const list = neighbors[i] ?? [];
-    if (list.length < MIN_COORDINATION || list.length > MAX_COORDINATION) {
-      return;
-    }
-    const en = atom.element.electronegativity;
-    if (list.every((j) => (structure.atoms[j]?.element.electronegativity ?? 0) > en)) {
-      candidates.push(i);
+    const coordination = complete[i] ?? 0;
+    if (isDrawable(coordination)) {
+      largest.set(atom.element.number, Math.max(largest.get(atom.element.number) ?? 0, coordination));
     }
   });
-
-  // Most common coordination number per element.
-  const tallies = new Map<number, Map<number, number>>();
-  for (const i of candidates) {
-    const z = structure.atoms[i]?.element.number ?? 0;
-    const cn = neighbors[i]?.length ?? 0;
-    const t = tallies.get(z) ?? new Map<number, number>();
-    t.set(cn, (t.get(cn) ?? 0) + 1);
-    tallies.set(z, t);
-  }
-  const fullShell = new Map<number, number>();
-  for (const [z, t] of tallies) {
-    // The largest CN seen is the complete shell; smaller ones are cut by the cell boundary.
-    fullShell.set(z, Math.max(...t.keys()));
-  }
   // With several cation types (Ca and Ti in perovskite), show the tighter framework
   // polyhedra — the smallest coordination number — as Jmol users usually ask for.
-  const frameworkShell = Math.min(...fullShell.values());
-  for (const [z, cn] of fullShell) {
-    if (cn !== frameworkShell) {
-      fullShell.delete(z);
-    }
-  }
+  const framework = Math.min(...largest.values());
 
   const out: Polyhedron[] = [];
-  for (const center of candidates) {
-    const z = structure.atoms[center]?.element.number ?? 0;
+  structure.atoms.forEach((atom, center) => {
     const list = neighbors[center] ?? [];
-    if (list.length !== fullShell.get(z)) {
-      continue;
+    if (isDrawable(list.length) && list.length === complete[center] && largest.get(atom.element.number) === framework) {
+      const faces = convexHullFaces(list, positions, center);
+      if (faces.length > 0) {
+        out.push({ center, faces });
+      }
     }
-    const faces = convexHullFaces(list, positions, center);
-    if (faces.length > 0) {
-      out.push({ center, faces });
-    }
-  }
+  });
   return out;
 }
 

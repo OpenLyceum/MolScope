@@ -25,11 +25,12 @@ import type { LibraryCategoryValue, LibraryEntry } from "./library/StructureLibr
 import { findLibraryEntry, libraryEntries, libraryEntry, loadLibraryText } from "./library/StructureLibrary.js";
 import type { Polyhedron } from "./Polyhedra.js";
 import { findPolyhedra } from "./Polyhedra.js";
+import { StructureParseError } from "./parsers/makeAtom.js";
 import { parseStructure } from "./parsers/parseStructure.js";
 import { fetchText, isPdbId, pubChemUrl, rcsbUrl } from "./RemoteSources.js";
 import { Rotation3 } from "./Rotation3.js";
 import type { LoadRequest, PickingModeValue, ScriptMessage, ScriptTarget, ToggleOptionValue } from "./ScriptEngine.js";
-import { PickingMode, ScriptCancelledError, ScriptEngine, ToggleOption } from "./ScriptEngine.js";
+import { NEEDED_PICKS, PickingMode, ScriptCancelledError, ScriptEngine, ToggleOption } from "./ScriptEngine.js";
 import type { Bond, Frame, Structure } from "./Structure.js";
 import { validateFrames } from "./StructureValidation.js";
 
@@ -299,7 +300,7 @@ export class ViewerModel implements TModel, ScriptTarget {
         range = request.range;
       } else if (request.source === "pdb") {
         if (!isPdbId(request.id)) {
-          throw new Error(request.id);
+          throw new StructureParseError("invalidPdbId");
         }
         text = await this.fetcher(rcsbUrl(request.id));
         name = `${request.id}.pdb`;
@@ -324,17 +325,34 @@ export class ViewerModel implements TModel, ScriptTarget {
       if (token !== this.loadToken) {
         throw new ScriptCancelledError();
       }
-      this.loadStateProperty.value = LoadState.ERROR;
-      this.loadErrorProperty.value = error instanceof Error ? error.message : String(error);
+      this.failLoad(error);
       throw error;
     }
   }
 
-  /** Loads text from a user-opened or dropped file. */
+  /** Reports a failed load. The structure on screen is unchanged, so its cell preset is put back. */
+  private failLoad(error: unknown): void {
+    this.syncCellRangePreset();
+    // Set the reason first, so listeners to the state read the right one.
+    this.loadErrorProperty.value = error instanceof Error ? error.message : String(error);
+    this.loadStateProperty.value = LoadState.ERROR;
+  }
+
+  /**
+   * Loads text from a user-opened or dropped file. Throws on malformed input, after recording the error in
+   * {@link loadStateProperty} and leaving the current structure in place.
+   */
   public loadText(text: string, fileName: string, range: Vec3 = [1, 1, 1]): Structure {
     this.scriptGeneration++;
     ++this.loadToken;
-    const structure = parseStructure(text, fileName, "", range);
+    this.loadStateProperty.value = LoadState.LOADING;
+    let structure: Structure;
+    try {
+      structure = parseStructure(text, fileName, "", range);
+    } catch (error) {
+      this.failLoad(error);
+      throw error;
+    }
     this.entryIdProperty.value = CUSTOM_ENTRY_ID;
     this.setStructure(structure);
     this.cifSource = structure.format === "CIF" ? { text, name: fileName } : null;
@@ -371,15 +389,20 @@ export class ViewerModel implements TModel, ScriptTarget {
     }
     // Notify the structure before resetting the view, so views see the new atoms first.
     this.structureProperty.value = structure;
-    const [a, b, c] = structure.cellRange;
+    this.syncCellRangePreset();
+    this.resetView();
+    this.displayChanged();
+  }
+
+  /** Makes the preset match the packing on screen, without triggering a repack. */
+  private syncCellRangePreset(): void {
+    const [a, b, c] = this.structure?.cellRange ?? [1, 1, 1];
     this.settingRange = true;
     try {
       this.cellRangeProperty.value = a === b && b === c && a >= 1 && a <= 3 ? a : 0;
     } finally {
       this.settingRange = false;
     }
-    this.resetView();
-    this.displayChanged();
   }
 
   private smallMoleculeStyle(): DisplayStyleValue {
@@ -584,6 +607,7 @@ export class ViewerModel implements TModel, ScriptTarget {
     // New scripts supersede an older pending load even if the new script only changes display.
     ++this.loadToken;
     if (this.loadStateProperty.value === LoadState.LOADING) {
+      this.syncCellRangePreset();
       this.loadStateProperty.value = LoadState.IDLE;
     }
     this.appendConsole([{ kind: "input", text: script }]);
@@ -617,10 +641,10 @@ export class ViewerModel implements TModel, ScriptTarget {
       case PickingMode.DISTANCE:
       case PickingMode.ANGLE:
       case PickingMode.TORSION: {
-        const needed = { distance: 2, angle: 3, torsion: 4 }[this.pickingModeProperty.value as "distance"];
+        const needed = NEEDED_PICKS[this.pickingModeProperty.value] ?? 0;
         const picks = [...this.pendingPicksProperty.value];
-        if (picks[picks.length - 1] === index) {
-          return;
+        if (picks.includes(index)) {
+          return; // A measurement needs different atoms; the view says this one is already picked.
         }
         picks.push(index);
         if (picks.length >= needed) {

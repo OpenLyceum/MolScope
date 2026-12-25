@@ -11,6 +11,7 @@ import { toFixed } from "scenerystack/dot";
 import { StringUtils } from "scenerystack/phetcommon";
 import { StringManager } from "../../i18n/StringManager.js";
 import { libraryEntry } from "../model/library/StructureLibrary.js";
+import { isParseErrorReason } from "../model/parsers/makeAtom.js";
 import type { ScriptMessage } from "../model/ScriptEngine.js";
 import type { Structure } from "../model/Structure.js";
 import type { ViewerModel } from "../model/ViewerModel.js";
@@ -46,7 +47,7 @@ export function formatAtomDescription(structure: Structure, index: number): stri
     parts.push(
       StringUtils.fillIn(info.residueStringProperty.value, {
         residue: atom.residueName,
-        number: atom.residueNumber,
+        number: `${atom.residueNumber}${atom.insertionCode}`,
         chain: atom.chain || "–",
       }),
     );
@@ -88,11 +89,5 @@ export function formatScriptMessage(message: ScriptMessage): string {
 /** Translate known parse reasons while preserving server/network diagnostics. */
 export function formatLoadError(reason: string): string {
   const errors = StringManager.getInstance().getParseErrorStrings();
-  if (reason === "invalidCoordinates") {
-    return errors.invalidCoordinatesStringProperty.value;
-  }
-  if (reason === "incompatibleFrames") {
-    return errors.incompatibleFramesStringProperty.value;
-  }
-  return reason;
+  return isParseErrorReason(reason) ? errors[`${reason}StringProperty`].value : reason;
 }

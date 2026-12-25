@@ -15,6 +15,7 @@ export type AtomFields = {
   readonly name?: string;
   readonly residueName?: string;
   readonly residueNumber?: number;
+  readonly insertionCode?: string;
   readonly chain?: string;
   readonly hetero?: boolean;
   readonly bFactor?: number;
@@ -29,6 +30,7 @@ export function makeAtom(fields: AtomFields): Atom {
     name: fields.name ?? `${fields.element.symbol}${fields.serial}`,
     residueName: fields.residueName ?? "",
     residueNumber: fields.residueNumber ?? 0,
+    insertionCode: fields.insertionCode ?? "",
     chain: fields.chain ?? "",
     hetero: fields.hetero ?? false,
     bFactor: fields.bFactor ?? 0,
@@ -39,10 +41,30 @@ export function makeAtom(fields: AtomFields): Atom {
   };
 }
 
-/** Thrown for malformed input; the message is a short machine-readable reason. */
+/** Why a structure could not be read. Each reason has a translated string of the same name under `parseErrors`. */
+const PARSE_ERROR_REASONS = [
+  "empty",
+  "unknownFormat",
+  "invalidCoordinates",
+  "incompatibleFrames",
+  "molV3000",
+  "molCounts",
+  "xyzCount",
+  "xyzRow",
+  "cifCell",
+  "cifSites",
+  "invalidPdbId",
+] as const;
+export type ParseErrorReason = (typeof PARSE_ERROR_REASONS)[number];
+
+export function isParseErrorReason(text: string): text is ParseErrorReason {
+  return PARSE_ERROR_REASONS.some((reason) => reason === text);
+}
+
+/** Thrown for malformed input; the message is the machine-readable reason. */
 export class StructureParseError extends Error {
-  public constructor(message: string) {
-    super(message);
+  public constructor(reason: ParseErrorReason) {
+    super(reason);
     this.name = "StructureParseError";
   }
 }
